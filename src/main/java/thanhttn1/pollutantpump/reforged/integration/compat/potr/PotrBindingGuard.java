@@ -3,6 +3,7 @@
  * Copyright (C) 2026 thanhtnt2
  *
  * Added in 1.1.0 (2026-11-02): startup check of the Pollution of the Realms members this mod calls.
+ * Modified: exact signatures instead of name and parameter count (2026-12-05, 1.1.2).
  *
  * SPDX-License-Identifier: GPL-3.0-only
  */
@@ -10,67 +11,67 @@ package thanhttn1.pollutantpump.reforged.integration.compat.potr;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 
+import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.fml.ModList;
 
 /**
- * Pollution of the Realms (mod id {@code adpother}) has no public API, and its version range here is open ended. The
- * class literals preloaded by {@code PollutantSuction.preload()} only prove that the classes exist; a renamed
- * <em>method</em> would still crash in the middle of a pump tick with a {@link NoSuchMethodError}. This guard looks
- * the members up by name and parameter count (without initialising any class) while the game is still loading, so
- * the problem is reported once, early, with a readable message.
+ * Pollution of the Realms (mod id {@code adpother}) has no public API and our version range is open ended. If it
+ * renames or changes a method we call, the JVM throws a NoSuchMethodError in the middle of a pump tick. This looks
+ * the members up while the game is still loading, with their exact parameter and return types (that is what the JVM
+ * links against), so a mismatch is reported once, early and readably.
  *
- * <p>It only uses reflection on names, so it never links against the other mod and cannot itself fail with a
- * linkage error.
+ * <p>Only reflection by name is used and no class gets initialised, so the check can't fail with a linkage error of
+ * its own.
  */
 public final class PotrBindingGuard {
 
     private static final String POTR_MOD_ID = "adpother";
     private static final String BLOCKS = "com.endertech.minecraft.mods.adpother.blocks.";
+    private static final String POLLUTION = "com.endertech.minecraft.mods.adpother.pollution.";
 
     private PotrBindingGuard() {
     }
 
-    /**
-     * @param strict when true a mismatch throws {@link IllegalStateException}, otherwise it is only logged
-     */
-    public static void verify(Logger logger, boolean strict) {
+    public static boolean verify(Logger logger, boolean strict) {
         String version = ModList.get().getModContainerById(POTR_MOD_ID)
                 .map(container -> container.getModInfo().getVersion().toString()).orElse("unknown");
         List<String> problems = new ArrayList<>();
         ClassLoader loader = PotrBindingGuard.class.getClassLoader();
 
+        Class<?> pollutant = load(loader, BLOCKS + "Pollutant", problems);
         Class<?> gas = load(loader, BLOCKS + "AbstractGas", problems);
         Class<?> filterFrame = load(loader, BLOCKS + "FilterFrame", problems);
-        load(loader, BLOCKS + "FilterFrame$BlockTile", problems);
+        Class<?> blockTile = load(loader, BLOCKS + "FilterFrame$BlockTile", problems);
+        Class<?> content = load(loader, POLLUTION + "IStorage$Content", problems);
 
         if (gas != null) {
-            requireMethod(gas, "getCarriedPollutionAmount", 1, problems);
+            requireMethod(gas, "getCarriedPollutionAmount", int.class, problems, BlockState.class);
         }
-        if (filterFrame != null) {
-            requireMethod(filterFrame, "fill", 3, problems);
-            Method getContent = findMethod(filterFrame, "getContent", 1);
-            if (getContent == null) {
-                problems.add("FilterFrame.getContent(1 parameter) is missing");
-            } else {
-                requireMethod(getContent.getReturnType(), "getFreeSpaceFor", 1, problems);
-            }
+        if (pollutant != null && filterFrame != null && blockTile != null && content != null) {
+            requireMethod(filterFrame, "fill", int.class, problems, blockTile, pollutant, int.class);
+            requireMethod(filterFrame, "getContent", content, problems, blockTile);
+            requireMethod(content, "getFreeSpaceFor", int.class, problems, pollutant);
+            requireMethod(blockTile, "isActive", boolean.class, problems);
         }
 
         if (problems.isEmpty()) {
-            logger.debug("Pollution of the Realms {} matches the members this mod calls", version);
-            return;
+            logger.debug("Pollution of the Realms {} has everything this mod calls", version);
+            return true;
         }
-        String message = "Pollution of the Realms " + version + " is not compatible with this build of Pollutant Pump: "
-                + String.join("; ", problems) + ". Install a Pollutant Pump build made for that version"
-                + " (or set strictDependencyCheck=false in the config to ignore this at your own risk).";
+        String message = "Pollution of the Realms " + version + " doesn't match this build of Pollutant Pump: "
+                + String.join("; ", problems) + ". Use a Pollutant Pump build made for that version"
+                + " (or set strictDependencyCheck=false in the config and accept that pumps may crash).";
         if (strict) {
             throw new IllegalStateException(message);
         }
         logger.error(message);
+        return false;
     }
 
     private static Class<?> load(ClassLoader loader, String name, List<String> problems) {
@@ -82,40 +83,17 @@ public final class PotrBindingGuard {
         }
     }
 
-    private static void requireMethod(Class<?> owner, String name, int parameterCount, List<String> problems) {
-        if (findMethod(owner, name, parameterCount) == null) {
-            problems.add(owner.getSimpleName() + "." + name + "(" + parameterCount + " parameter"
-                    + (parameterCount == 1 ? "" : "s") + ") is missing");
-        }
-    }
-
-    /** Searches the class, its superclasses and its interfaces, including non-public methods. */
-    private static Method findMethod(Class<?> owner, String name, int parameterCount) {
-        for (Class<?> type = owner; type != null; type = type.getSuperclass()) {
-            Method found = scan(type, name, parameterCount);
-            if (found != null) {
-                return found;
-            }
-            for (Class<?> iface : type.getInterfaces()) {
-                found = scan(iface, name, parameterCount);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static Method scan(Class<?> type, String name, int parameterCount) {
+    private static void requireMethod(Class<?> owner, String name, Class<?> returnType, List<String> problems,
+                                      Class<?>... parameterTypes) {
+        String signature = returnType.getSimpleName() + " " + owner.getSimpleName() + "." + name + "("
+                + Arrays.stream(parameterTypes).map(Class::getSimpleName).collect(Collectors.joining(", ")) + ")";
         try {
-            for (Method method : type.getDeclaredMethods()) {
-                if (!method.isBridge() && method.getName().equals(name) && method.getParameterCount() == parameterCount) {
-                    return method;
-                }
+            Method method = owner.getMethod(name, parameterTypes);
+            if (method.getReturnType() != returnType) {
+                problems.add(signature + " returns " + method.getReturnType().getSimpleName() + " now");
             }
-        } catch (LinkageError ignored) {
-            // A member type of the other mod could not be resolved; treat as not found.
+        } catch (NoSuchMethodException | LinkageError e) {
+            problems.add(signature + " is missing");
         }
-        return null;
     }
 }

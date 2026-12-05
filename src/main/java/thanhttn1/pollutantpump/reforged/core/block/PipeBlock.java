@@ -6,6 +6,7 @@
  * Modified: ported from Kotlin/Forge 1.16.5 to Java 21/NeoForge 1.21.1 (2026-10-19).
  * Modified: horizontal branch arms added to the existing pipe block (2026-11-02, 1.1.0).
  * Modified: links to every neighbouring pipe when sneak-placed, empty-hand link toggle, hitbox of tube-only pipes (2026-11-03, 1.1.1).
+ * Modified: placement only links while sneaking (2026-12-05, 1.1.2).
  *
  * SPDX-License-Identifier: GPL-3.0-only
  */
@@ -204,11 +205,10 @@ public class PipeBlock extends Block {
     @Override
     public BlockState getStateForPlacement(BlockPlaceContext context) {
         BlockState placed = defaultBlockState();
-        // Sneak-placing against the side of a pipe links the new pipe to every pipe beside it, so a pipe put into the
-        // gap of a broken branch rejoins both halves. The other pipes learn about the link through updateShape, so no
-        // neighbour has to be modified here.
         Direction clickedFace = context.getClickedFace();
-        if (clickedFace.getAxis() != Direction.Axis.Y && PumpConfig.BRANCH_PIPES_ENABLED.getAsBoolean()) {
+        Player player = context.getPlayer();
+        boolean sneaking = player != null && player.isShiftKeyDown();
+        if (sneaking && clickedFace.getAxis() != Direction.Axis.Y && PumpConfig.BRANCH_PIPES_ENABLED.getAsBoolean()) {
             for (Direction side : Direction.Plane.HORIZONTAL) {
                 BlockState neighbour = context.getLevel().getBlockState(context.getClickedPos().relative(side));
                 if (neighbour.getBlock() instanceof PipeBlock) {
@@ -360,7 +360,10 @@ public class PipeBlock extends Block {
         return super.onDestroyedByPlayer(state, level, pos, player, willHarvest, fluid);
     }
 
-    /** Breaking a pipe collapses every pipe above it; survival players get them all back at the broken spot. */
+    /**
+     * Breaking a pipe collapses the pipes above it and survival players get them back at the broken spot. Only our own
+     * pipes go; a pipe from another mod in the pump_pipes tag stops the walk and stays where it is.
+     */
     private void removeTowerAbove(Level level, BlockPos brokenPos, Player player, boolean willHarvest) {
         BlockPos.MutableBlockPos cursor = brokenPos.mutable().move(Direction.UP);
         int removedPipes = 0;

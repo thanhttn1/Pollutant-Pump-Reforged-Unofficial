@@ -4,19 +4,21 @@
  *
  * Derived from "Pollutant Pump" by bright_spark (https://github.com/thebrightspark/PollutantPump), GPLv3.
  * Added in 1.1.0 (2026-11-02): adapts BranchGraph to a real level.
+ * Modified: one pass for the pumps around a removed pipe (2026-12-05, 1.1.2).
  *
  * SPDX-License-Identifier: GPL-3.0-only
  */
 package thanhttn1.pollutantpump.reforged.core.tower;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelReader;
-import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import thanhttn1.pollutantpump.reforged.core.block.PipeBlock;
 import thanhttn1.pollutantpump.reforged.core.block.PumpBlock;
@@ -24,8 +26,8 @@ import thanhttn1.pollutantpump.reforged.core.blockentity.PumpBlockEntity;
 import thanhttn1.pollutantpump.reforged.core.config.PumpConfig;
 
 /**
- * Finds the branches of a pump tower. Everything here only reads blocks in chunks that are already loaded, so a long
- * branch can never make the server load a chunk from inside a block entity tick.
+ * Finds the branches of a pump tower. It only reads chunks that are already loaded, so a long branch can't make the
+ * server load a chunk from inside a block entity tick.
  */
 public final class BranchNetwork {
 
@@ -61,36 +63,35 @@ public final class BranchNetwork {
         return heads;
     }
 
-    /**
-     * Tells every pump whose network contains {@code start} (or a pipe next to it) to rescan. Called when a pipe with
-     * an arm is placed or removed; other branch changes are picked up by the pump's periodic rescan.
-     */
     public static void notifyPumps(Level level, BlockPos start) {
+        notifyPumpsFrom(level, List.of(new int[] {start.getX(), start.getY(), start.getZ()}));
+    }
+
+    public static void notifyPumpsAround(Level level, BlockPos pos) {
+        List<int[]> starts = new ArrayList<>(6);
+        for (Direction direction : Direction.values()) {
+            BlockPos neighbour = pos.relative(direction);
+            starts.add(new int[] {neighbour.getX(), neighbour.getY(), neighbour.getZ()});
+        }
+        notifyPumpsFrom(level, starts);
+    }
+
+    private static void notifyPumpsFrom(Level level, List<int[]> starts) {
         if (!PumpConfig.BRANCH_PIPES_ENABLED.getAsBoolean()) {
             return;
         }
-        LevelProbe probe = new LevelProbe(level);
-        List<int[]> nodes = BranchGraph.collect(probe, start.getX(), start.getY(), start.getZ(),
+        List<int[]> nodes = BranchGraph.collectFrom(new LevelProbe(level), starts,
                 PumpConfig.MAX_BRANCH_PIPES.getAsInt() + NOTIFY_EXTRA_NODES);
-        List<BlockPos> notified = new ArrayList<>(1);
+        Set<Long> notified = new HashSet<>();
+        BlockPos.MutableBlockPos below = new BlockPos.MutableBlockPos();
         for (int[] node : nodes) {
-            BlockPos below = new BlockPos(node[0], node[1] - 1, node[2]);
-            if (!level.hasChunkAt(below) || !(level.getBlockState(below).getBlock() instanceof PumpBlock)
-                    || notified.contains(below)) {
+            below.set(node[0], node[1] - 1, node[2]);
+            if (!level.hasChunkAt(below) || !(level.getBlockState(below).getBlock() instanceof PumpBlock)) {
                 continue;
             }
-            notified.add(below);
-            BlockEntity blockEntity = level.getBlockEntity(below);
-            if (blockEntity instanceof PumpBlockEntity pump) {
+            if (notified.add(below.asLong()) && level.getBlockEntity(below) instanceof PumpBlockEntity pump) {
                 pump.markTowerDirty();
             }
-        }
-    }
-
-    /** Same as {@link #notifyPumps(Level, BlockPos)} for each pipe next to a removed or changed one. */
-    public static void notifyPumpsAround(Level level, BlockPos pos) {
-        for (Direction direction : Direction.values()) {
-            notifyPumps(level, pos.relative(direction));
         }
     }
 

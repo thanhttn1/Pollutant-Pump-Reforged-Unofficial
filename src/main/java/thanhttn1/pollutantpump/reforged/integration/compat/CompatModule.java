@@ -9,16 +9,6 @@ import org.slf4j.Logger;
 
 import net.neoforged.fml.ModList;
 
-/**
- * Registry of optional mods we integrate with. To support a new mod: add a constant here, then put its code in a
- * sub-package of {@code integration.compat} (never reference its classes from {@code core}).
- *
- * <ul>
- *   <li>{@link #JADE}: tooltip plugin, discovered by Jade itself through {@code @WailaPlugin}</li>
- *   <li>{@link #JEI}: info pages, discovered by JEI itself through {@code @JeiPlugin}</li>
- *   <li>{@link #ADVANCED_CHIMNEYS}: data only, its pipe is an optional entry of the {@code pump_pipes} block tag</li>
- * </ul>
- */
 public enum CompatModule {
     JADE("jade"),
     JEI("jei"),

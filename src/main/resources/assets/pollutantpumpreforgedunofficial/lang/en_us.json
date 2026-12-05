@@ -33,5 +33,15 @@
   "pollutantpumpreforgedunofficial.configuration.keepEnergyWhenBroken": "Keep Energy When Broken",
   "pollutantpumpreforgedunofficial.configuration.keepEnergyWhenBroken.tooltip": "If enabled, the dropped pump item remembers its stored energy and restores it when placed again.",
   "pollutantpumpreforgedunofficial.configuration.releaseIntoOpenAir": "Release Into Open Air",
-  "pollutantpumpreforgedunofficial.configuration.releaseIntoOpenAir.tooltip": "If enabled, pollution that no adjacent Filter Frame can hold is released into an empty block next to the pump."
+  "pollutantpumpreforgedunofficial.configuration.releaseIntoOpenAir.tooltip": "If enabled, pollution that no adjacent Filter Frame can hold is released into an empty block next to the pump.",
+  "pollutantpumpreforgedunofficial.configuration.branchPipesEnabled": "Branch Pipes",
+  "pollutantpumpreforgedunofficial.configuration.branchPipesEnabled.tooltip": "Pipes linked sideways (sneak-place a pipe against the side of another pipe) form branches. The open ends of a branch suck pollution too, for more energy.",
+  "pollutantpumpreforgedunofficial.configuration.maxBranchPipes": "Max Branch Pipes",
+  "pollutantpumpreforgedunofficial.configuration.maxBranchPipes.tooltip": "Most branch pipes (tower not counted) a pump looks at. Bigger networks are cut off here so rescans stay cheap.",
+  "pollutantpumpreforgedunofficial.configuration.branchEnergyPercent": "Branch Energy Cost (%)",
+  "pollutantpumpreforgedunofficial.configuration.branchEnergyPercent.tooltip": "Cost of a suction at the nearest branch end, as a percentage of Energy Per Operation (200 = double).",
+  "pollutantpumpreforgedunofficial.configuration.branchEnergyPercentPerPipe": "Extra Cost Per Branch Pipe (%)",
+  "pollutantpumpreforgedunofficial.configuration.branchEnergyPercentPerPipe.tooltip": "Extra percentage of Energy Per Operation for every further pipe between the tower and the branch end.",
+  "pollutantpumpreforgedunofficial.configuration.strictDependencyCheck": "Strict Dependency Check",
+  "pollutantpumpreforgedunofficial.configuration.strictDependencyCheck.tooltip": "Stop loading with a clear message when Pollution of the Realms no longer has what this mod calls. When off, the problem is only logged and pumps may crash."
 }

@@ -18,10 +18,8 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 
 /**
- * The chunks covering one scan box, looked up once per attempt instead of once per block.
- *
- * <p>It also answers the cheap question "can this box contain pollution at all?" by asking each chunk section's
- * palette, which lets a pump over clean air skip the block-by-block scan completely.
+ * The chunks a scan box covers, looked up once per attempt instead of once per block. It can also tell from the
+ * section palettes whether the box holds any pollution at all, so a pump over clean air skips the scan entirely.
  */
 final class ScanVolume {
 
@@ -41,7 +39,7 @@ final class ScanVolume {
         this.maxY = maxY;
     }
 
-    /** Chunks that are not loaded are left null: the scan never forces a chunk to load. */
+    /** Unloaded chunks stay null, the scan never loads a chunk. */
     static ScanVolume resolve(ServerLevel level, BlockPos center, int horizontalRadius, int verticalRange) {
         int minChunkX = SectionPos.blockToSectionCoord(center.getX() - horizontalRadius);
         int maxChunkX = SectionPos.blockToSectionCoord(center.getX() + horizontalRadius);
@@ -89,9 +87,20 @@ final class ScanVolume {
         return false;
     }
 
-    /** @return the block state, or null when the position lies in a chunk that is not loaded */
+    int minY() {
+        return minY;
+    }
+
+    int maxY() {
+        return maxY;
+    }
+
+    /** @return the block state, or null when the position is outside the box rows or in an unloaded chunk */
     @Nullable
     BlockState stateAt(BlockPos pos) {
+        if (pos.getY() < minY || pos.getY() > maxY) {
+            return null;
+        }
         int chunkIndexX = SectionPos.blockToSectionCoord(pos.getX()) - minChunkX;
         int chunkIndexZ = SectionPos.blockToSectionCoord(pos.getZ()) - minChunkZ;
         LevelChunk chunk = chunks[chunkIndexX + chunkIndexZ * chunkCountX];

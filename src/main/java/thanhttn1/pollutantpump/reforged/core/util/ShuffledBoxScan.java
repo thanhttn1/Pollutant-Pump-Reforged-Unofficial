@@ -11,10 +11,10 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.util.RandomSource;
 
 /**
- * Visits every position of a box exactly once in a pseudo-random order without allocating a position list.
+ * Visits every cell of a box once in random order without building and shuffling a position list.
  *
- * <p>The trick: stepping through {@code n} cells with a stride that is coprime to {@code n} hits each cell once
- * before repeating, so a random start plus a random coprime stride gives a cheap shuffle.
+ * <p>Stepping through {@code n} cells with a stride coprime to {@code n} hits each cell exactly once, so a random
+ * start plus a random coprime stride is a cheap shuffle.
  */
 public final class ShuffledBoxScan {
 
@@ -22,13 +22,18 @@ public final class ShuffledBoxScan {
     }
 
     /**
-     * @param visitor receives a reused mutable position, copy it with {@code immutable()} before storing it
-     * @return true as soon as the visitor returned true, false when the whole box was visited
+     * @param minY    lowest row to visit, already clamped to the world by the caller
+     * @param maxY    highest row to visit (inclusive), already clamped to the world by the caller
+     * @param visitor gets a reused mutable position, call {@code immutable()} before keeping it
+     * @return true as soon as the visitor returned true, false after the whole box was visited
      */
-    public static boolean anyMatch(RandomSource random, BlockPos center, int horizontalRadius, int verticalRange,
+    public static boolean anyMatch(RandomSource random, BlockPos center, int horizontalRadius, int minY, int maxY,
                                    Predicate<BlockPos.MutableBlockPos> visitor) {
         int sizeXZ = horizontalRadius * 2 + 1;
-        int sizeY = verticalRange * 2 + 1;
+        int sizeY = maxY - minY + 1;
+        if (sizeY <= 0) {
+            return false;
+        }
         int cellCount = sizeXZ * sizeXZ * sizeY;
         int stride = pickCoprimeStride(random, cellCount);
         int cellIndex = random.nextInt(cellCount);
@@ -40,7 +45,7 @@ public final class ShuffledBoxScan {
             int offsetY = cellIndex / (sizeXZ * sizeXZ);
             cursor.set(
                     center.getX() - horizontalRadius + offsetX,
-                    center.getY() - verticalRange + offsetY,
+                    minY + offsetY,
                     center.getZ() - horizontalRadius + offsetZ);
             if (visitor.test(cursor)) {
                 return true;
@@ -59,8 +64,6 @@ public final class ShuffledBoxScan {
             return 1;
         }
         int candidate = 1 + random.nextInt(cellCount - 1);
-        // Coprime numbers are dense (the gap to the next one is tiny), so this ends after a few steps. Wrapping to 1,
-        // which is coprime to everything, guarantees it terminates.
         while (greatestCommonDivisor(candidate, cellCount) != 1) {
             candidate = candidate == cellCount - 1 ? 1 : candidate + 1;
         }

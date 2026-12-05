@@ -13,9 +13,9 @@ import thanhttn1.pollutantpump.reforged.core.block.PumpBlock;
 import thanhttn1.pollutantpump.reforged.core.blockentity.PumpBlockEntity;
 
 /**
- * Jade tooltip for the pump. Jade finds this class by itself, so nothing in core references it and the mod
- * still loads without Jade. Energy is drawn by Jade's built-in Forge Energy support, so only the pump-specific
- * lines are added here. Jade Addons is NOT required.
+ * Jade tooltip for the pump. Jade picks this class up on its own and nothing in core uses it, so the mod runs
+ * without Jade. The energy bar comes from Jade's own Forge Energy support, this only adds the pump lines. Jade
+ * Addons isn't needed.
  */
 @WailaPlugin
 public class JadeCompatPlugin implements IWailaPlugin {

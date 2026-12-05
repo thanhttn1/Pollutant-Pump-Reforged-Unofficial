@@ -14,8 +14,8 @@ import thanhttn1.pollutantpump.reforged.api.PollutantPumpApi;
 import thanhttn1.pollutantpump.reforged.core.registry.ModItems;
 
 /**
- * Adds "Info" pages for the pump and the pipe in JEI. JEI discovers this class itself, so the mod still loads
- * without JEI. The text avoids config numbers on purpose: the client config may differ from the server's.
+ * "Info" pages for the pump and the pipe in JEI. JEI picks the class up itself, so the mod runs without it. The
+ * text has no config numbers on purpose, the client config can differ from the server's.
  */
 @JeiPlugin
 public class JeiCompatPlugin implements IModPlugin {

@@ -14,8 +14,8 @@ import net.neoforged.neoforge.energy.IEnergyStorage;
 import thanhttn1.pollutantpump.reforged.core.config.PumpConfig;
 
 /**
- * Energy buffer of a pump. Capacity is read from the config on every call so a config reload applies immediately,
- * and cables can only insert: the pump spends its own energy internally through {@link #consume(int)}.
+ * Energy buffer of a pump. Capacity is read from the config every time so a reload takes effect at once. Cables can
+ * only put energy in, the pump spends its own through {@link #consume(int)}.
  */
 public final class PumpEnergyStorage implements IEnergyStorage {
 
@@ -42,13 +42,11 @@ public final class PumpEnergyStorage implements IEnergyStorage {
 
     @Override
     public int extractEnergy(int toExtract, boolean simulate) {
-        // External extraction is disabled on purpose: the pump is a consumer, not a battery.
         return 0;
     }
 
     @Override
     public int getEnergyStored() {
-        // The capacity is read live from the config, so lowering it must not leave readers with more than the max.
         return Math.min(storedEnergy, getMaxEnergyStored());
     }
 

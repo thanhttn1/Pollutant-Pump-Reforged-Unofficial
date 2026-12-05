@@ -20,8 +20,8 @@ import thanhttn1.pollutantpump.reforged.api.tag.PumpTags;
 import thanhttn1.pollutantpump.reforged.core.blockentity.PumpBlockEntity;
 
 /**
- * Helpers for the vertical stack of pipes that stands on top of a pump. Pipe blocks are recognised through the
- * {@link PumpTags#PUMP_PIPES} tag so other mods can add their own pipes.
+ * Helpers for the stack of pipes on top of a pump. What counts as a pipe is the {@link PumpTags#PUMP_PIPES} tag, so
+ * other mods can add their own.
  */
 public final class PipeTower {
 
@@ -52,12 +52,10 @@ public final class PipeTower {
     }
 
     /**
-     * Tells the pump below a pipe (if any) that its tower changed, so it rescans on its next tick.
-     * Server side only.
+     * Lets the pump below a pipe (if there is one) know its tower changed so it rescans. Server side only.
      */
     public static void notifyPumpBelow(Level level, BlockPos pipePos) {
         BlockPos.MutableBlockPos cursor = pipePos.mutable().move(Direction.DOWN);
-        // Defence in depth: a world can never hold more pipes than its height, so the walk is capped to that.
         int remainingSteps = level.getHeight();
         while (remainingSteps-- > 0 && !level.isOutsideBuildHeight(cursor) && isPipe(level.getBlockState(cursor))) {
             cursor.move(Direction.DOWN);

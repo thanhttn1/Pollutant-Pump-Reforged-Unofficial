@@ -139,7 +139,6 @@ public class PumpBlockEntity extends BlockEntity implements IPumpStatus {
             center = head.pos();
             cost = PumpConfig.branchEnergyPerOperation(head.pipeCount());
             if (energyStorage.getEnergyStored() < cost) {
-                // Not enough for this dearer slot yet: skip it without counting a failure, the next slot may be cheaper.
                 nextWorkGameTime = gameTime + nextOperationDelay();
                 return;
             }
@@ -150,7 +149,6 @@ public class PumpBlockEntity extends BlockEntity implements IPumpStatus {
             idleDoublings = 0;
             headRotation.onSuccess();
         } else if (headRotation.onFailure(slots) && idleDoublings < MAX_IDLE_DOUBLINGS) {
-            // Only back off once every slot came up empty in a row, so one dead branch cannot slow the others.
             idleDoublings++;
         }
         nextWorkGameTime = gameTime + nextOperationDelay();

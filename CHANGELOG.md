@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.1.2 (2026-12-05)
+
+### Fixed
+* A cloud no longer disappears when the Filter Frame next to the pump is switched off (no power or no usable filter). The pump didn't check, so the cloud was removed and nothing got filtered. Frames that aren't working are skipped now, and a cloud is only removed after the frame really took it.
+* Pipes only link to their neighbours while you sneak. Before, placing a pipe next to another one from the side of any block linked them anyway, which could join two towers by accident.
+* With `strictDependencyCheck` off, a missing Pollution of the Realms class still crashed loading. It's only logged now.
+* The config screen had no names or tooltips for `branchPipesEnabled`, `maxBranchPipes`, `branchEnergyPercent`, `branchEnergyPercentPerPipe` and `strictDependencyCheck`. Added in English and Vietnamese.
+
+### Changed
+* The dependency check now matches exact method signatures (parameter and return types) instead of name and parameter count, and it checks `isActive` too.
+* Breaking a pipe with arms walks the network once instead of once per neighbour (that was six times).
+* Scan rows are clipped to the world height up front, so a tower near the build limit doesn't waste visits.
+* A filter frame that is off no longer counts as a destination, so a pump next to one with nowhere else to put clouds stops scanning early.
+* `PumpPollutantSuckedEvent.Post` now reports what the filter actually took.
+
 ## 1.1.1 (2026-11-03)
 
 ### Added

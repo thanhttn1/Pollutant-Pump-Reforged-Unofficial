@@ -141,13 +141,21 @@ public final class BranchGraph {
      * {@code maxNodes}. Used to find which pumps a changed branch belongs to.
      */
     public static List<int[]> collect(Probe probe, int startX, int startY, int startZ, int maxNodes) {
+        return collectFrom(probe, List.of(new int[] {startX, startY, startZ}), maxNodes);
+    }
+
+    public static List<int[]> collectFrom(Probe probe, List<int[]> starts, int maxNodes) {
         List<int[]> result = new ArrayList<>();
-        if (maxNodes <= 0 || !probe.isPipe(startX, startY, startZ)) {
+        if (maxNodes <= 0) {
             return result;
         }
         ArrayDeque<int[]> queue = new ArrayDeque<>();
         Set<Long> visited = new HashSet<>();
-        enqueue(queue, visited, startX, startY, startZ, 0);
+        for (int[] start : starts) {
+            if (probe.isPipe(start[0], start[1], start[2])) {
+                enqueue(queue, visited, start[0], start[1], start[2], 0);
+            }
+        }
         while (!queue.isEmpty() && result.size() < maxNodes) {
             int[] node = queue.poll();
             result.add(new int[] {node[0], node[1], node[2]});

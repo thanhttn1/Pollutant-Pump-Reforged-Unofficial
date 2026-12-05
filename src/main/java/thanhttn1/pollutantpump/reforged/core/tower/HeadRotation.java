@@ -9,9 +9,9 @@
 package thanhttn1.pollutantpump.reforged.core.tower;
 
 /**
- * Decides which suction mouth (slot 0 = tower top, slot 1.. = branch heads) the next operation uses, and when the
- * pump may back off. The pump only backs off after every slot failed once in a row, so one dead branch cannot slow
- * down the others. With a single slot it behaves exactly like the pump did before branches existed.
+ * Picks the suction mouth for the next operation (slot 0 = tower top, slot 1.. = branch heads) and says when the
+ * pump may back off: after as many empty attempts in a row as there are slots, so one dead branch doesn't slow the
+ * rest. With a single slot it behaves like the pump did before branches existed.
  */
 public final class HeadRotation {
 
@@ -32,7 +32,7 @@ public final class HeadRotation {
         failedInRow = 0;
     }
 
-    /** @return true when all {@code slots} failed in a row and the idle wait should grow */
+    /** @return true after {@code slots} failed attempts in a row, meaning the idle wait should grow */
     public boolean onFailure(int slots) {
         if (++failedInRow >= Math.max(slots, 1)) {
             failedInRow = 0;

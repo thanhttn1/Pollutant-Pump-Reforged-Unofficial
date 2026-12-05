@@ -33,5 +33,15 @@
   "pollutantpumpreforgedunofficial.configuration.keepEnergyWhenBroken": "Giữ năng lượng khi phá",
   "pollutantpumpreforgedunofficial.configuration.keepEnergyWhenBroken.tooltip": "Nếu bật, vật phẩm máy bơm rơi ra sẽ nhớ năng lượng đã chứa và khôi phục khi đặt lại.",
   "pollutantpumpreforgedunofficial.configuration.releaseIntoOpenAir": "Thả ra không khí",
-  "pollutantpumpreforgedunofficial.configuration.releaseIntoOpenAir.tooltip": "Nếu bật, ô nhiễm mà khung lọc kề bên không chứa nổi sẽ được thả vào một ô trống cạnh máy bơm."
+  "pollutantpumpreforgedunofficial.configuration.releaseIntoOpenAir.tooltip": "Nếu bật, ô nhiễm mà khung lọc kề bên không chứa nổi sẽ được thả vào một ô trống cạnh máy bơm.",
+  "pollutantpumpreforgedunofficial.configuration.branchPipesEnabled": "Ống nhánh",
+  "pollutantpumpreforgedunofficial.configuration.branchPipesEnabled.tooltip": "Các ống nối ngang (Shift + đặt ống vào cạnh một ống khác) tạo thành nhánh. Đầu hở của nhánh cũng hút ô nhiễm nhưng tốn thêm điện.",
+  "pollutantpumpreforgedunofficial.configuration.maxBranchPipes": "Số ống nhánh tối đa",
+  "pollutantpumpreforgedunofficial.configuration.maxBranchPipes.tooltip": "Số ống nhánh nhiều nhất (không tính tháp) mà một máy bơm xem xét. Mạng lớn hơn bị cắt ở đây để việc quét lại nhẹ.",
+  "pollutantpumpreforgedunofficial.configuration.branchEnergyPercent": "Điện cho nhánh (%)",
+  "pollutantpumpreforgedunofficial.configuration.branchEnergyPercent.tooltip": "Điện cho một lần hút ở đầu nhánh gần nhất, tính theo % của Năng lượng mỗi lần hút (200 = gấp đôi).",
+  "pollutantpumpreforgedunofficial.configuration.branchEnergyPercentPerPipe": "Điện thêm mỗi ống nhánh (%)",
+  "pollutantpumpreforgedunofficial.configuration.branchEnergyPercentPerPipe.tooltip": "% năng lượng thêm cho mỗi ống nối tiếp giữa tháp và đầu nhánh.",
+  "pollutantpumpreforgedunofficial.configuration.strictDependencyCheck": "Kiểm tra phụ thuộc nghiêm ngặt",
+  "pollutantpumpreforgedunofficial.configuration.strictDependencyCheck.tooltip": "Dừng lúc tải game với thông báo rõ ràng nếu Pollution of the Realms không còn thứ mà mod này gọi. Khi tắt, lỗi chỉ được ghi log và máy bơm có thể crash."
 }

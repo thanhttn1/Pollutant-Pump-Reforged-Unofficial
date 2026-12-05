@@ -1,103 +1,102 @@
 # Pollutant Pump Reforged Unofficial
 
-An unofficial port of the **Pollutant Pump** mod by **bright_spark**, for the NeoForge mod loader and Minecraft **1.21.1**.
+Unofficial port of **Pollutant Pump** (by bright_spark) to NeoForge 1.21.1.
 
-Pollutant Pump is an addon for **Pollution of the Realms** that adds a powered pump and a pipe tower which suck clouds of air pollution out of the sky and feed them into Filter Frames.
+The pump plus a stack of pipes sucks clouds of air pollution out of the sky and pushes them into a Filter Frame from **Pollution of the Realms**.
 
-## Credits and licensing
+## Requirements
 
-| | |
-|---|---|
-| Original mod | [Pollutant Pump](https://github.com/thebrightspark/PollutantPump) by **bright_spark**, licensed under the **GNU GPL v3** |
-| This port | **thanhtnt2** (GitHub: @thanhttn1), derivative work, licensed under the **GNU GPL v3** (`GPL-3.0-only`) |
-| Required mods | Pollution of the Realms and ForgeEnderTech by EnderLanky (All Rights Reserved) |
+* Minecraft 1.21.1, NeoForge 21.1.x
+* Pollution of the Realms 9.1+ and ForgeEnderTech (both required)
+* Optional: Jade, JEI, Advanced Chimneys
 
-* This project is an **unofficial** port of the original mod by bright_spark. And it is not affiliated with or endorsed by bright_spark or the authors of Pollution of the Realms.
-* The source is a rewrite of the original Kotlin/Forge 1.16.5 code in Java 21 for NeoForge 1.21.1. Textures and models come from the original mod. Every derived source file carries a notice that it was modified, as required by GPLv3 section 5.
-* The full license text is in [`LICENSE.txt`](LICENSE.txt). It is also packed into the mod jar under `META-INF/`.
-* As an unofficial port building upon GPLv3-licensed code, the compiled mod as a whole is, and will always remain, licensed under the **GNU General Public License v3 (GPLv3).**
-* The template files of the Gradle project come from the NeoForged MDK, see [`TEMPLATE_LICENSE.txt`](TEMPLATE_LICENSE.txt) (MIT).
-* The new API code written for this port (located in `thanhttn1.pollutantpump.reforged.api`) is also fully open and licensed under GPLv3 as part of this project. While the author of the port reserves the theoretical right to dual-license these specific new files for other projects, this port itself strictly adheres to the GPLv3 upstream requirements.
-* **No code, asset or binary of Pollution of the Realms, ForgeEnderTech, Advanced Chimneys, Jade or JEI is included in this repository.** They are only used as compile-time and dev-runtime dependencies from your own `libs/` folder.
+## Using it
 
-## How it works
+Put a pump down, stack pipes on top (right-click a pipe with another pipe to add one at the top), put a Filter Frame next to the pump and give it Forge Energy. Every few seconds the pump grabs one cloud from the box around the **top pipe** and drops it into the frame. If no frame can take it, the cloud is moved to an empty block beside the pump (switchable). Break a pipe and everything above it comes down with it.
 
-1. Place a **Pollutant Pump** and stack **Pump Pipes** on top of it (right-click a pipe with another pipe to extend the tower; breaking a pipe removes all pipes above it).
-2. Power the pump with Forge Energy.
-3. Every `workIntervalTicks` the pump looks for one cloud of air pollution inside the box around the **top pipe**, and moves it into a Filter Frame touching the pump. If no filter has room the cloud is released into an empty block next to the pump (can be disabled).
+Any pipe from the `pump_pipes` tag counts as part of the tower, `adchimneys:pipe` is in there as an optional entry.
 
-### Branch pipes (1.1.0)
+### Branch pipes
 
-A tower only sucks around its **top** pipe, so a pump cannot reach pollution on a lower floor. To fix that, pipes can be linked sideways:
+A tower only reaches the area around its top, so lower floors are out of range. Branches fix that:
 
-1. **Sneak** and right-click the **side** of any pipe with another pipe: the new pipe is placed next to it and the two are linked (the pipe model grows an arm). Without sneaking, right-click still extends the tower upwards as before.
-2. Continue the branch the same way (sideways), or right-click a branch pipe without sneaking to stack pipes upwards on that branch.
-3. Every **open end** of a branch is an extra suction point. The pump rotates over the tower top and the branch ends, one suction per attempt, so the scan cost per attempt stays the same.
-4. A suction at a branch end costs more energy: `branchEnergyPercent` of `energyPerOperation` (default 200 %) plus `branchEnergyPercentPerPipe` for every further pipe.
+* **Sneak** and right-click the side of a pipe with another pipe. The new pipe is placed next to it and the two are linked. Without sneaking you just extend the tower like usual.
+* The open end of a branch is another suction point. The pump takes turns over the tower top and all branch ends, one suction per attempt.
+* Branch suctions cost more: `branchEnergyPercent` of `energyPerOperation` (200 % by default) plus `branchEnergyPercentPerPipe` for every extra pipe.
+* Sneak + empty hand on the side of a pipe links or unlinks it from the pipe next to it, handy for fixing a branch without breaking anything.
 
-Pipes placed side by side without sneaking are **not** linked. Branches are rescanned immediately when a pipe with an arm is placed or removed; stacking pipes on a branch is picked up within 5 seconds. Pipes in unloaded chunks are never loaded for this.
+Pipes that sit side by side are not linked unless you sneak-place them. Chunks that aren't loaded are never touched.
 
-Compared with the 1.16.5 original this port also fixes a few things: a pump without pipes no longer scans around the world origin, pipes are returned when a tower is broken in survival, and the pump no longer lets cables drain its energy.
-
-## Configuration
+## Config
 
 `config/pollutantpumpreforgedunofficial-common.toml`
 
-| Key | Default | Meaning |
+| Key | Default | What it does |
 |---|---|---|
-| `pumpRadius` | 5 | Horizontal range (X/Z) around the top pipe |
-| `pumpHeightRange` | 1 | Vertical range (Y) around the top pipe |
-| `workIntervalTicks` | 60 | Ticks between two suction attempts |
-| `energyPerOperation` | 40 | FE spent per successful suction |
-| `energyCapacity` | 1000 | FE the pump can store |
-| `keepEnergyWhenBroken` | false | Dropped pump item keeps its energy (data component `stored_energy`) |
-| `releaseIntoOpenAir` | true | Release pollution that no filter can hold next to the pump |
-| `branchPipesEnabled` | true | Linked side pipes form branches with extra suction points |
+| `pumpRadius` | 5 | Horizontal range around the suction point |
+| `pumpHeightRange` | 1 | Vertical range around the suction point |
+| `workIntervalTicks` | 60 | Ticks between two attempts |
+| `maxIdleIntervalTicks` | 240 | After a failed attempt the wait doubles up to this many ticks (set it equal to `workIntervalTicks` to turn this off) |
+| `energyPerOperation` | 40 | FE per successful suction |
+| `energyCapacity` | 1000 | FE the pump can hold |
+| `keepEnergyWhenBroken` | false | The dropped item keeps its energy (`stored_energy` component) |
+| `releaseIntoOpenAir` | true | Move clouds no filter can take to an empty block next to the pump |
+| `branchPipesEnabled` | true | Linked side pipes form branches |
 | `maxBranchPipes` | 64 | Most branch pipes a pump looks at |
-| `branchEnergyPercent` | 200 | Cost at the nearest branch end, as % of `energyPerOperation` |
+| `branchEnergyPercent` | 200 | Cost at the nearest branch end, in % of `energyPerOperation` |
 | `branchEnergyPercentPerPipe` | 10 | Extra % per further branch pipe |
-| `strictDependencyCheck` | true | Stop loading with a clear message if Pollution of the Realms lost a method this mod calls |
+| `strictDependencyCheck` | true | Stop loading with a clear message if Pollution of the Realms changed something this mod calls |
+
+It's a common config, so on a server the server's file decides how the pump works. If you play with branch pipes, keep your client copy equal to it, otherwise the placement preview can differ from what the server does.
+
+## Power
+
+The pump takes plain Forge Energy and nothing can be pulled back out of it, so anything that can push FE into a block works. Cables from Modern Industrialization or NTM go through their own FE bridges, no extra glue needed.
 
 ## Addon API
 
-Stable API lives in `thanhttn1.pollutantpump.reforged.api`:
+Everything in `thanhttn1.pollutantpump.reforged.api` is meant to stay stable:
 
-* `PumpPollutantSuckedEvent.Pre` (cancellable, `setAmount`) and `.Post`, posted on `NeoForge.EVENT_BUS` on the logical server.
-* `PumpCapabilities.PUMP_STATUS` block capability returning `IPumpStatus`.
-* `PumpTags.PUMP_PIPES` block tag: add your own pipe block through a JSON tag.
+* `PumpPollutantSuckedEvent.Pre` (cancellable, `setAmount`) and `.Post`, posted on `NeoForge.EVENT_BUS` on the server.
+* `PumpCapabilities.PUMP_STATUS`, a block capability returning `IPumpStatus`.
+* `PumpTags.PUMP_PIPES`, the block tag that decides what counts as a pipe.
 
 ```java
 NeoForge.EVENT_BUS.addListener((PumpPollutantSuckedEvent.Pre event) -> {
     if (event.getLevel().dimension() == Level.NETHER) {
-        event.setCanceled(true); // pumps do not work in the Nether
+        event.setCanceled(true); // no pumping in the Nether
     }
 });
 ```
 
-## Optional compat (`integration/compat`)
+`Pre` can fire up to eight times for one cloud (once per usable filter side, then once per free air side), so keep handlers cheap and repeatable. `setAmount(0)` destroys the cloud.
 
-| Mod | What it adds |
+## Compat
+
+Optional stuff lives in `integration/compat`:
+
+| Mod | What it does |
 |---|---|
-| Jade | Tooltip with pump state, tower top, range and cost (Jade Addons is **not** needed) |
+| Jade | Tooltip with state, tower top, range and cost (Jade Addons is not needed) |
 | JEI | Info pages for the pump and the pipe |
-| Advanced Chimneys | `adchimneys:pipe` is an optional entry of the `pump_pipes` tag, so its pipes can extend a pump tower |
+| Advanced Chimneys | its pipe is an optional entry of the `pump_pipes` tag |
 
-### Other energy systems (verified in the jars, no adapter needed)
-
-* **Modern Industrialization 2.5.11**: its cables push into any block that offers Forge Energy through the bundled GrandPower bridge, at `forgeEnergyPerEu` FE per EU (MI default 10). With defaults one operation (40 FE) is 4 EU and the buffer (1000 FE) is 100 EU.
-* **NTM: Decentralized Edition 1.0.0-beta.13 (mod id `hbm`)**: its `ForeignEnergyBridge` treats any block with an insertable FE capability as a low-priority receiver and converts with its own HE/FE ratio config.
-
-Both only need the pump's existing FE capability, which accepts insertion and never extraction. Adding a second adapter would register a competing capability provider, so none is shipped. These two points come from reading the jars, not from running the game.
-
-To add another mod: add a constant to `CompatModule`, then put its code in its own sub-package.
+For a new mod, add a constant to `CompatModule` and keep its code in its own sub-package.
 
 ## Building
 
-Requires **JDK 21**.
+JDK 21.
 
-1. Put these jars in the `libs/` folder (they are git-ignored, never commit them):
-   * Pollution of the Realms for NeoForge 1.21.1 (`AdPother-...jar`), required
-   * ForgeEnderTech for NeoForge 1.21.1 (`forgeendertech-...jar`), required
-   * Jade, JEI, Advanced Chimneys: optional, only needed to test those modules in the dev game
-2. `./gradlew build` (Windows: `gradlew.bat build`). The mod jar is created in `build/libs/`.
+1. Put the jars you need in `libs/` (git-ignored, don't commit them): Pollution of the Realms and ForgeEnderTech are required, Jade, JEI and Advanced Chimneys only if you want them in the dev game.
+2. `./gradlew build` (Windows: `gradlew.bat build`), the jar ends up in `build/libs/`.
 3. `./gradlew runClient` starts a test client.
+
+## Credits and license
+
+* Original mod: [Pollutant Pump](https://github.com/thebrightspark/PollutantPump) by **bright_spark**, GPLv3.
+* This port: **thanhtnt2** (GitHub [@thanhttn1](https://github.com/thanhttn1)), also **GPL-3.0-only**. Full text in [`LICENSE.txt`](LICENSE.txt), and it ships inside the jar under `META-INF/`.
+* It's a rewrite of the Kotlin/Forge 1.16.5 code in Java 21. Textures and models come from the original. Every file derived from it says so in its header, as GPLv3 section 5 asks.
+* Not affiliated with or endorsed by bright_spark or the authors of Pollution of the Realms.
+* Pollution of the Realms and ForgeEnderTech (EnderLanky, All Rights Reserved), Advanced Chimneys, Jade and JEI are not part of this repository. They're only compile and dev-runtime dependencies taken from your own `libs/` folder.
+* The code in the `api` package is new work for this port. It is GPLv3 like the rest, but the author may also offer those files to other projects under other terms.
+* The Gradle project files come from the NeoForged MDK, see [`TEMPLATE_LICENSE.txt`](TEMPLATE_LICENSE.txt) (MIT).
