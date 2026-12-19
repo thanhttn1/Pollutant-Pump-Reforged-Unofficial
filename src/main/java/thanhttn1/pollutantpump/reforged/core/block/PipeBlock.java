@@ -7,6 +7,7 @@
  * Modified: horizontal branch arms added to the existing pipe block (2026-11-02, 1.1.0).
  * Modified: links to every neighbouring pipe when sneak-placed, empty-hand link toggle, hitbox of tube-only pipes (2026-11-03, 1.1.1).
  * Modified: placement only links while sneaking (2026-12-05, 1.1.2).
+ * Modified: wrench/protection/tag support, hub hitbox, support shape, safe collapse (2026-12-19, 2.0.0).
  *
  * SPDX-License-Identifier: GPL-3.0-only
  */
@@ -18,6 +19,7 @@ import com.mojang.serialization.MapCodec;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.StringRepresentable;
 import net.minecraft.world.InteractionHand;
@@ -37,26 +39,23 @@ import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.block.state.properties.EnumProperty;
+import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.common.util.BlockSnapshot;
+import net.neoforged.neoforge.event.level.BlockEvent;
+import thanhttn1.pollutantpump.reforged.api.tag.PumpTags;
 import thanhttn1.pollutantpump.reforged.core.config.PumpConfig;
 import thanhttn1.pollutantpump.reforged.core.tower.BranchNetwork;
 import thanhttn1.pollutantpump.reforged.core.tower.PipeTower;
 
-/**
- * One segment of a pump's pipe tower. The topmost segment is drawn half height with a grate, and right-clicking any
- * segment with another pipe extends the tower upwards.
- *
- * <p>Since 1.1.0 a pipe can also carry up to four horizontal arms. Sneak-placing a pipe against the side of another
- * pipe links the two, so a branch can leave the tower at any height and reach another floor. Arms are plain block
- * state flags: a pipe without arms behaves exactly like before.
- */
 public class PipeBlock extends Block {
 
-    /** Visual variant: the top of a tower is a short grated segment. */
     public enum PipeSize implements StringRepresentable {
         FULL("full"),
         HALF("half");
@@ -76,21 +75,16 @@ public class PipeBlock extends Block {
     public static final MapCodec<PipeBlock> CODEC = simpleCodec(PipeBlock::new);
     public static final EnumProperty<PipeSize> SIZE = EnumProperty.create("size", PipeSize.class);
 
-    private static final VoxelShape SHAPE_FULL = Block.box(4.0, 0.0, 4.0, 12.0, 16.0, 12.0);
-    private static final VoxelShape SHAPE_HALF = Block.box(4.0, 0.0, 4.0, 12.0, 8.0, 12.0);
-
-    /** Arm flags in direction index order: north, east, south, west (same order as the branch graph search). */
     public static final BooleanProperty NORTH = BlockStateProperties.NORTH;
     public static final BooleanProperty EAST = BlockStateProperties.EAST;
     public static final BooleanProperty SOUTH = BlockStateProperties.SOUTH;
     public static final BooleanProperty WEST = BlockStateProperties.WEST;
-
-    /**
-     * Vertical links, only used to pick the model: a pipe with a pipe above or a pipe/pump below is drawn as the
-     * tower pillar, a pipe with arms and no vertical link is drawn as a small core with arms (like a cable).
-     */
     public static final BooleanProperty UP = BlockStateProperties.UP;
     public static final BooleanProperty DOWN = BlockStateProperties.DOWN;
+
+    private static final VoxelShape SHAPE_FULL = Block.box(4.0, 0.0, 4.0, 12.0, 16.0, 12.0);
+    private static final VoxelShape SHAPE_HALF = Block.box(4.0, 0.0, 4.0, 12.0, 8.0, 12.0);
+    private static final VoxelShape SHAPE_HUB = Block.box(3.0, 3.0, 3.0, 13.0, 13.0, 13.0);
 
     private static final VoxelShape[] ARM_SHAPES = {
             Block.box(4.0, 4.0, 0.0, 12.0, 12.0, 4.0),
@@ -99,7 +93,6 @@ public class PipeBlock extends Block {
             Block.box(0.0, 4.0, 4.0, 4.0, 12.0, 12.0)
     };
 
-    /** Tubes of a pipe without a pillar run from the block edge to the block centre, where a branch tip ends. */
     private static final VoxelShape[] ARM_LONG_SHAPES = {
             Block.box(4.0, 4.0, 0.0, 12.0, 12.0, 8.0),
             Block.box(8.0, 4.0, 4.0, 16.0, 12.0, 12.0),
@@ -107,8 +100,10 @@ public class PipeBlock extends Block {
             Block.box(0.0, 4.0, 4.0, 8.0, 12.0, 12.0)
     };
 
-    /** Shapes of the tube-only look, indexed by arm bit mask (same shape as the model, so the tip can be clicked). */
     private static final VoxelShape[] CORE_SHAPES = buildCoreShapes();
+    private static final VoxelShape[] SHAPES = buildShapes();
+
+    private static final ThreadLocal<Boolean> SUPPRESS_NOTIFICATIONS = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
     private static VoxelShape[] buildCoreShapes() {
         VoxelShape[] shapes = new VoxelShape[16];
@@ -119,13 +114,14 @@ public class PipeBlock extends Block {
                     shape = Shapes.or(shape, ARM_LONG_SHAPES[dir]);
                 }
             }
+            // matches pipe_hub.json on the 9 corner/T/cross states (all multi-arm masks except N-S and E-W)
+            if (Integer.bitCount(mask) >= 2 && mask != 0b0101 && mask != 0b1010) {
+                shape = Shapes.or(shape, SHAPE_HUB);
+            }
             shapes[mask] = shape.optimize();
         }
         return shapes;
     }
-
-    /** Every shape is built once: index = size ordinal * 16 + arm bit mask. */
-    private static final VoxelShape[] SHAPES = buildShapes();
 
     private static VoxelShape[] buildShapes() {
         VoxelShape[] shapes = new VoxelShape[PipeSize.values().length * 16];
@@ -143,7 +139,6 @@ public class PipeBlock extends Block {
         return shapes;
     }
 
-    /** @return the arm flag for a horizontal direction */
     public static BooleanProperty armProperty(Direction direction) {
         return switch (direction) {
             case NORTH -> NORTH;
@@ -201,22 +196,58 @@ public class PipeBlock extends Block {
         return SHAPES[state.getValue(SIZE).ordinal() * 16 + mask];
     }
 
+    @Override
+    protected VoxelShape getBlockSupportShape(BlockState state, BlockGetter level, BlockPos pos) {
+        // reaches y=16 even on HALF tops so AdChimneys IPole canSupportCenter succeeds
+        return SHAPE_FULL;
+    }
+
     @Nullable
     @Override
     public BlockState getStateForPlacement(BlockPlaceContext context) {
+        Level level = context.getLevel();
+        BlockPos clickedPos = context.getClickedPos();
         BlockState placed = defaultBlockState();
-        Direction clickedFace = context.getClickedFace();
         Player player = context.getPlayer();
         boolean sneaking = player != null && player.isShiftKeyDown();
-        if (sneaking && clickedFace.getAxis() != Direction.Axis.Y && PumpConfig.BRANCH_PIPES_ENABLED.getAsBoolean()) {
-            for (Direction side : Direction.Plane.HORIZONTAL) {
-                BlockState neighbour = context.getLevel().getBlockState(context.getClickedPos().relative(side));
-                if (neighbour.getBlock() instanceof PipeBlock) {
-                    placed = placed.setValue(armProperty(side), true);
+
+        if (sneaking && PumpConfig.isBranchPipesEnabledEffective(level.isClientSide)) {
+            Direction clickedFace = context.getClickedFace();
+            if (clickedFace.getAxis().isHorizontal()) {
+                // link only to the clicked side so sneak-placing between two towers doesn't bridge both
+                Direction against = clickedFace.getOpposite();
+                if (PipeTower.isPipe(level.getBlockState(clickedPos.relative(against)))) {
+                    placed = placed.setValue(armProperty(against), true);
+                }
+            } else {
+                Direction bestSide = pickClosestAdjacentPipe(level, clickedPos, context.getClickLocation());
+                if (bestSide != null) {
+                    placed = placed.setValue(armProperty(bestSide), true);
                 }
             }
         }
-        return withResolvedSize(context.getLevel(), context.getClickedPos(), placed);
+        return withResolvedSize(level, clickedPos, placed);
+    }
+
+    @Nullable
+    private static Direction pickClosestAdjacentPipe(Level level, BlockPos pos, Vec3 clickLocation) {
+        Direction best = null;
+        double bestDistSq = Double.MAX_VALUE;
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            if (!PipeTower.isPipe(level.getBlockState(pos.relative(side)))) {
+                continue;
+            }
+            double faceX = pos.getX() + 0.5 + side.getStepX() * 0.5;
+            double faceZ = pos.getZ() + 0.5 + side.getStepZ() * 0.5;
+            double dx = clickLocation.x - faceX;
+            double dz = clickLocation.z - faceZ;
+            double distSq = dx * dx + dz * dz;
+            if (distSq < bestDistSq) {
+                bestDistSq = distSq;
+                best = side;
+            }
+        }
+        return best;
     }
 
     @Override
@@ -224,25 +255,22 @@ public class PipeBlock extends Block {
                                      LevelAccessor level, BlockPos pos, BlockPos neighborPos) {
         if (direction.getAxis() != Direction.Axis.Y) {
             BlockState withArm = withResolvedArm(state, direction, neighborState);
-            // A pipe with arms is never the short grated top, so the size is re-checked when an arm appears.
             return withArm == state ? state : withResolvedSize(level, pos, withArm);
         }
-        // Vertical neighbours decide whether this segment is the grated top.
-        // The changed neighbour is already given to us, only the other vertical neighbour needs a lookup.
         BlockState below = direction == Direction.DOWN ? neighborState : level.getBlockState(pos.below());
         BlockState above = direction == Direction.UP ? neighborState : level.getBlockState(pos.above());
         return withResolvedSize(state, below, above);
     }
 
-    /**
-     * An arm stays while the pipe next to it exists, and appears when that pipe points an arm at us. It never appears
-     * on its own, so placing two pipes side by side without sneaking does not link them.
-     */
     private static BlockState withResolvedArm(BlockState state, Direction direction, BlockState neighborState) {
         BooleanProperty arm = armProperty(direction);
         boolean current = state.getValue(arm);
-        boolean connected = neighborState.getBlock() instanceof PipeBlock
-                && (current || neighborState.getValue(armProperty(direction.getOpposite())));
+        boolean connected;
+        if (neighborState.getBlock() instanceof PipeBlock) {
+            connected = current || neighborState.getValue(armProperty(direction.getOpposite()));
+        } else {
+            connected = current && PipeTower.isPipe(neighborState);
+        }
         return connected == current ? state : state.setValue(arm, connected);
     }
 
@@ -250,7 +278,6 @@ public class PipeBlock extends Block {
         return withResolvedSize(state, level.getBlockState(pos.below()), level.getBlockState(pos.above()));
     }
 
-    /** A segment is the short top piece when it stands on a pipe or pump and has no pipe above it. */
     private static BlockState withResolvedSize(BlockState state, BlockState below, BlockState above) {
         boolean standsOnTower = PipeTower.isPipe(below) || below.getBlock() instanceof PumpBlock;
         boolean isTop = standsOnTower && !PipeTower.isPipe(above) && armMask(state) == 0;
@@ -262,60 +289,44 @@ public class PipeBlock extends Block {
     @Override
     protected void onPlace(BlockState state, Level level, BlockPos pos, BlockState oldState, boolean movedByPiston) {
         super.onPlace(state, level, pos, oldState, movedByPiston);
-        // Property-only changes (full <-> half) also call onPlace; only a newly placed pipe changes the tower.
-        if (level.isClientSide || state.is(oldState.getBlock())) {
+        if (level.isClientSide || state.is(oldState.getBlock()) || SUPPRESS_NOTIFICATIONS.get()) {
             return;
         }
         PipeTower.notifyPumpBelow(level, pos);
-        if (hasAnyArm(state)) {
-            BranchNetwork.notifyPumps(level, pos);
-        }
+        BranchNetwork.notifyPumps(level, pos);
     }
 
     @Override
     protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston) {
-        if (!level.isClientSide && !state.is(newState.getBlock())) {
+        if (!level.isClientSide && !state.is(newState.getBlock()) && !SUPPRESS_NOTIFICATIONS.get()) {
             PipeTower.notifyPumpBelow(level, pos);
-            if (hasAnyArm(state)) {
-                BranchNetwork.notifyPumpsAround(level, pos);
-            }
+            BranchNetwork.notifyPumpsAround(level, pos);
         }
         super.onRemove(state, level, pos, newState, movedByPiston);
     }
 
-    /**
-     * Sneak + empty hand on the side of a pipe that has another pipe next to it on that side links or unlinks the two.
-     * This repairs a branch without breaking anything.
-     */
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player,
                                                BlockHitResult hitResult) {
-        Direction side = hitResult.getDirection();
-        if (!player.isShiftKeyDown() || side.getAxis() == Direction.Axis.Y
-                || !PumpConfig.BRANCH_PIPES_ENABLED.getAsBoolean()) {
+        if (!player.isShiftKeyDown()) {
             return InteractionResult.PASS;
         }
-        BlockPos otherPos = pos.relative(side);
-        BlockState other = level.getBlockState(otherPos);
-        if (!(other.getBlock() instanceof PipeBlock)) {
-            return InteractionResult.PASS;
-        }
-        if (level.isClientSide) {
-            return InteractionResult.SUCCESS;
-        }
-        boolean link = !(state.getValue(armProperty(side)) || other.getValue(armProperty(side.getOpposite())));
-        BlockState newState = withResolvedSize(level, pos, state.setValue(armProperty(side), link));
-        BlockState newOther = withResolvedSize(level, otherPos, other.setValue(armProperty(side.getOpposite()), link));
-        level.setBlock(pos, newState, Block.UPDATE_ALL);
-        level.setBlock(otherPos, newOther, Block.UPDATE_ALL);
-        BranchNetwork.notifyPumps(level, pos);
-        BranchNetwork.notifyPumps(level, otherPos);
-        return InteractionResult.SUCCESS;
+        return toggleArm(level, pos, state, hitResult.getDirection(), player)
+                ? InteractionResult.sidedSuccess(level.isClientSide)
+                : InteractionResult.PASS;
     }
 
     @Override
     protected ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos,
                                               Player player, InteractionHand hand, BlockHitResult hitResult) {
+        if (stack.is(PumpTags.WRENCHES)) {
+            boolean handled = player.isShiftKeyDown()
+                    ? dismantlePipe(level, pos, state, player)
+                    : toggleArm(level, pos, state, hitResult.getDirection(), player);
+            return handled
+                    ? ItemInteractionResult.sidedSuccess(level.isClientSide)
+                    : ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
+        }
         if (!stack.is(asItem())) {
             return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
         }
@@ -328,25 +339,111 @@ public class PipeBlock extends Block {
             return ItemInteractionResult.SUCCESS;
         }
 
+        BlockSnapshot snapshot = BlockSnapshot.create(level.dimension(), level, extensionPos);
+        BlockState placedAgainst = level.getBlockState(extensionPos.below());
         BlockState extension = withResolvedSize(level, extensionPos, defaultBlockState());
         if (!level.setBlock(extensionPos, extension, Block.UPDATE_ALL)) {
             return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
         }
+        BlockEvent.EntityPlaceEvent placeEvent = new BlockEvent.EntityPlaceEvent(snapshot, placedAgainst, player);
+        if (NeoForge.EVENT_BUS.post(placeEvent).isCanceled()) {
+            snapshot.restore(Block.UPDATE_ALL);
+            return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
+        }
+        level.gameEvent(GameEvent.BLOCK_PLACE, extensionPos, GameEvent.Context.of(player, extension));
         playPlaceSound(level, extensionPos, state);
+        if (extensionPos.distSqr(pos) > 16.0) {
+            playPlaceSound(level, pos, state);
+        }
         stack.consume(1, player);
-        return ItemInteractionResult.SUCCESS;
+        return ItemInteractionResult.CONSUME;
+    }
+
+    public static boolean toggleArm(Level level, BlockPos pos, BlockState state, Direction side, @Nullable Player player) {
+        if (!(state.getBlock() instanceof PipeBlock)
+                || !side.getAxis().isHorizontal()
+                || !PumpConfig.isBranchPipesEnabledEffective(level.isClientSide)) {
+            return false;
+        }
+        BlockPos otherPos = pos.relative(side);
+        if (player != null && (!player.mayBuild() || !level.mayInteract(player, pos) || !level.mayInteract(player, otherPos))) {
+            return false;
+        }
+        BlockState other = level.getBlockState(otherPos);
+        if (!PipeTower.isPipe(other)) {
+            return false;
+        }
+        if (level.isClientSide) {
+            return true;
+        }
+
+        boolean otherIsPipeBlock = other.getBlock() instanceof PipeBlock;
+        boolean currentlyLinked = state.getValue(armProperty(side))
+                || (otherIsPipeBlock && other.getValue(armProperty(side.getOpposite())));
+        boolean link = !currentlyLinked;
+
+        BlockState newState = withResolvedSize(level, pos, state.setValue(armProperty(side), link));
+        if (!level.setBlock(pos, newState, Block.UPDATE_ALL)) {
+            return false;
+        }
+        if (otherIsPipeBlock) {
+            BlockState liveOther = level.getBlockState(otherPos);
+            if (!(liveOther.getBlock() instanceof PipeBlock)) {
+                level.setBlock(pos, state, Block.UPDATE_ALL);
+                return false;
+            }
+            BlockState newOther = withResolvedSize(level, otherPos, liveOther.setValue(armProperty(side.getOpposite()), link));
+            // updateShape may have already mirrored link=true onto otherPos
+            if (!newOther.equals(liveOther) && !level.setBlock(otherPos, newOther, Block.UPDATE_ALL)) {
+                level.setBlock(pos, state, Block.UPDATE_ALL);
+                return false;
+            }
+        }
+
+        level.playSound(null, pos, link ? SoundEvents.IRON_TRAPDOOR_CLOSE : SoundEvents.IRON_TRAPDOOR_OPEN,
+                SoundSource.BLOCKS, 0.5F, link ? 1.35F : 1.15F);
+        level.gameEvent(GameEvent.BLOCK_CHANGE, pos, GameEvent.Context.of(player, newState));
+        BranchNetwork.notifyPumps(level, pos);
+        BranchNetwork.notifyPumps(level, otherPos);
+        return true;
+    }
+
+    public static boolean dismantlePipe(Level level, BlockPos pos, BlockState state, Player player) {
+        if (!(state.getBlock() instanceof PipeBlock)) {
+            return false;
+        }
+        if (!player.mayBuild() || !level.mayInteract(player, pos)) {
+            return false;
+        }
+        if (level.isClientSide) {
+            return true;
+        }
+        BlockEvent.BreakEvent breakEvent = new BlockEvent.BreakEvent(level, pos, state, player);
+        if (NeoForge.EVENT_BUS.post(breakEvent).isCanceled()) {
+            return false;
+        }
+        if (!level.removeBlock(pos, false)) {
+            return false;
+        }
+        if (!player.isCreative()) {
+            popResource(level, pos, new ItemStack(state.getBlock()));
+        }
+        SoundType soundType = state.getSoundType();
+        level.playSound(null, pos, soundType.getBreakSound(), SoundSource.BLOCKS,
+                (soundType.getVolume() + 1.0F) / 2.0F, soundType.getPitch() * 0.8F);
+        level.gameEvent(GameEvent.BLOCK_DESTROY, pos, GameEvent.Context.of(player, state));
+        return true;
     }
 
     private static boolean canExtendTowerAt(Level level, Player player, BlockPos extensionPos) {
         return !level.isOutsideBuildHeight(extensionPos)
-                && level.isEmptyBlock(extensionPos)
+                && level.getBlockState(extensionPos).canBeReplaced()
                 && player.mayBuild()
                 && level.mayInteract(player, extensionPos);
     }
 
     private static void playPlaceSound(Level level, BlockPos pos, BlockState state) {
         SoundType soundType = state.getSoundType();
-        // Slightly lower pitch, like the original mod, so tower building sounds heavier than normal placement.
         level.playSound(null, pos, soundType.getPlaceSound(), SoundSource.BLOCKS,
                 (soundType.getVolume() + 1.0F) / 2.0F, soundType.getPitch() * 0.8F);
     }
@@ -360,21 +457,44 @@ public class PipeBlock extends Block {
         return super.onDestroyedByPlayer(state, level, pos, player, willHarvest, fluid);
     }
 
-    /**
-     * Breaking a pipe collapses the pipes above it and survival players get them back at the broken spot. Only our own
-     * pipes go; a pipe from another mod in the pump_pipes tag stops the walk and stays where it is.
-     */
     private void removeTowerAbove(Level level, BlockPos brokenPos, Player player, boolean willHarvest) {
+        if (!willHarvest && !player.isCreative()) {
+            return;
+        }
         BlockPos.MutableBlockPos cursor = brokenPos.mutable().move(Direction.UP);
         int removedPipes = 0;
         int remainingSteps = level.getHeight();
-        while (remainingSteps-- > 0 && level.getBlockState(cursor).is(this)) {
-            level.destroyBlock(cursor, false);
-            removedPipes++;
-            cursor.move(Direction.UP);
+        SUPPRESS_NOTIFICATIONS.set(Boolean.TRUE);
+        try {
+            while (remainingSteps-- > 0 && !level.isOutsideBuildHeight(cursor)) {
+                BlockState cursorState = level.getBlockState(cursor);
+                if (!cursorState.is(this) || hasAnyArm(cursorState)) {
+                    break;
+                }
+                BlockPos immutableCursor = cursor.immutable();
+                if (!player.mayBuild() || !level.mayInteract(player, immutableCursor)) {
+                    break;
+                }
+                BlockEvent.BreakEvent breakEvent = new BlockEvent.BreakEvent(level, immutableCursor, cursorState, player);
+                if (NeoForge.EVENT_BUS.post(breakEvent).isCanceled()) {
+                    break;
+                }
+                level.destroyBlock(immutableCursor, false);
+                removedPipes++;
+                cursor.move(Direction.UP);
+            }
+        } finally {
+            SUPPRESS_NOTIFICATIONS.set(Boolean.FALSE);
         }
-        if (removedPipes > 0 && willHarvest && !player.isCreative()) {
-            popPipes(level, brokenPos, removedPipes);
+        if (removedPipes > 0) {
+            if (willHarvest && !player.isCreative()) {
+                popPipes(level, brokenPos, removedPipes);
+            }
+            PipeTower.notifyPumpBelow(level, brokenPos);
+            BranchNetwork.notifyPumpsAround(level, brokenPos);
+            if (!level.isOutsideBuildHeight(cursor) && PipeTower.isPipe(level.getBlockState(cursor))) {
+                BranchNetwork.notifyPumps(level, cursor.immutable());
+            }
         }
     }
 

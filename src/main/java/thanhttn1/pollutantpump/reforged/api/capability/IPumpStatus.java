@@ -5,35 +5,48 @@
  */
 package thanhttn1.pollutantpump.reforged.api.capability;
 
+import java.util.List;
 import java.util.Optional;
 
 import net.minecraft.core.BlockPos;
 
-/**
- * Read-only view of a pump. Obtain it through {@link PumpCapabilities#PUMP_STATUS} instead of checking the
- * concrete block entity class, so addon pumps can expose the same data.
- */
 public interface IPumpStatus {
 
-    /** @return true when a pipe tower stands directly on top of the pump */
-    boolean isTowerConnected();
+    enum OperationState {
+        WORKING,
+        IDLE_NO_POWER,
+        NO_TOWER,
+        OUTPUT_BLOCKED,
+        PAUSED_REDSTONE
+    }
 
-    /** @return position of the highest pipe, which is the centre of the suction area */
+    OperationState getOperationState();
+
+    default boolean isWorking() {
+        return getOperationState() == OperationState.WORKING;
+    }
+
+    default boolean isTowerConnected() {
+        return getTowerTop().isPresent();
+    }
+
     Optional<BlockPos> getTowerTop();
-
-    /** @return true when the pump has enough energy for one operation and a tower to suck from */
-    boolean isWorking();
 
     int getStoredEnergy();
 
     int getEnergyCapacity();
 
-    /** @return energy consumed each time one cloud of pollution is sucked */
     int getEnergyPerOperation();
 
-    /** @return horizontal radius (X/Z) of the suction area around the tower top, in blocks */
-    int getHorizontalRange();
+    int getHorizontalRadius();
 
-    /** @return vertical range (Y) of the suction area above and below the tower top, in blocks */
     int getVerticalRange();
+
+    int getBranchHeadCount();
+
+    List<BlockPos> getBranchHeads();
+
+    int getMaxBranchEnergyCost();
+
+    boolean isBranchNetworkTruncated();
 }

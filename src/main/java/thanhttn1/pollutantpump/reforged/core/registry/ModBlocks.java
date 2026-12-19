@@ -13,6 +13,7 @@ import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.properties.NoteBlockInstrument;
 import net.minecraft.world.level.material.MapColor;
+import net.minecraft.world.level.material.PushReaction;
 import net.neoforged.neoforge.registries.DeferredBlock;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import thanhttn1.pollutantpump.reforged.api.PollutantPumpApi;
@@ -26,20 +27,19 @@ public final class ModBlocks {
     public static final DeferredBlock<PumpBlock> PUMP =
             REGISTRY.registerBlock("pump", PumpBlock::new, machineProperties());
 
-    // The grate texture has holes, so the pipe must not hide the faces of its neighbours.
     public static final DeferredBlock<PipeBlock> PIPE =
             REGISTRY.registerBlock("pipe", PipeBlock::new, machineProperties().noOcclusion());
 
     private ModBlocks() {
     }
 
-    /** Same toughness as the original stone-material blocks: strength 2 / blast resistance 15. */
     private static BlockBehaviour.Properties machineProperties() {
         return BlockBehaviour.Properties.of()
                 .mapColor(MapColor.STONE)
                 .instrument(NoteBlockInstrument.BASEDRUM)
                 .sound(SoundType.STONE)
                 .requiresCorrectToolForDrops()
-                .strength(2.0F, 15.0F);
+                .strength(2.0F, 15.0F)
+                .pushReaction(PushReaction.BLOCK);
     }
 }

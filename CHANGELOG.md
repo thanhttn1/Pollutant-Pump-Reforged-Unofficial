@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.0.0 (2026-12-19)
+
+### Added
+* **Partial filter absorption**: Filter Frames with less free space than a cloud's full density (`LIGHT=1`, `MEDIUM=2`, `HEAVY=3`) now absorb what fits and reduce the source cloud via `Pollutant.spend(...)` instead of rejecting it.
+* **Moving gas capture**: pumps can capture drifting AdPother `GasEntity` clouds when no stationary pollutant block is found (`suckMovingGasEntities`, default `true`).
+* **Mekanism integration** (optional, `10.7+`): outputs captured pollutants directly into adjacent Mekanism `IChemicalHandler` tanks, tubes, and machines (`adpother:sulfur` -> `25 mB` `mekanism:sulfur_dioxide`, `adpother:carbon` -> `5 mB` `mekanism:carbon`, plus `mekanismCustomMappings`). Also registers `Capabilities.CONFIGURABLE` for the Mekanism Configurator.
+* **Redstone control & comparator output**: a redstone signal pauses suction (`redstoneControlEnabled`, default `true`), and comparators read pump energy fill (`0..15`).
+* **Wrench support**: any `#c:tools/wrench` item rotates a pump, toggles a pipe's side arm, or dismantles a single pump/pipe while sneaking (preserving stored energy on pumps when `keepEnergyWhenBroken` is enabled).
+* **Jade upgrades**: added a Pipe tooltip (role, suction cost, linked pump on sneak), color-coded Pump states including `Output blocked` and `Paused (redstone)`, branch head counts/details, open-air warnings, and adjacent Filter Frame / chemical sink summaries. Third-party pumps exposing `IPumpStatus` now show Jade tooltips automatically.
+* **JEI upgrades**: added a **Pollutant Pumping** recipe category dynamically populated from AdPother pollutants (including `UserGas`) and Mekanism chemical mappings, registered Pump and Pipe as catalysts, added search aliases, and updated info text.
+* **Public API v2.0.0**: added `PumpCapabilities.POLLUTANT_DESTINATION` (`IPollutantDestination`), `IPumpStatus.OperationState`, branch head/cost/truncation getters on `IPumpStatus`, `PumpTags.WRENCHES`, and expanded `PumpPollutantSuckedEvent` (`suctionHeadPos`, `branchSuction`, `pollutantId`, `carriedAmount`, `CHEMICAL_HANDLER` / `CUSTOM` destinations).
+* **Multiplayer config sync**: `branchPipesEnabled` now syncs from server to clients on join and config reload (`SyncPumpConfigPayload`).
+* **Unit tests**: added JUnit 5 suites for `ShuffledBoxScan`, `BranchGraph`, `HeadRotation`, `PumpEnergyStorage`, and the public API / Mekanism mapping validator.
+
+### Changed
+* **Smart head scheduler**: pumps now scan across affordable heads until one succeeds (skipping clean sections cheaply) instead of wasting a full cycle per empty branch, and reserve energy after `branchAntiStarvationLimit` (default `4`) cheaper pulls so trickle-fed pumps don't starve higher-cost branches.
+* **Multi-pump branch boundaries**: branch discovery stops at other pumps' towers instead of stealing their heads.
+* **Piston resistance**: both Pump and Pump Pipe now use `PushReaction.BLOCK`.
+* **Build & runtime floor**: built against NeoForge `21.1.265` with runtime compatibility decoupled to `[21.1.72,)`.
+* **Stricter startup binding check**: `PotrBindingGuard` now checks class hierarchy, non-static modifiers, `FilterFrame.isActive(BlockGetter, BlockPos)`, `Pollutant.spend(...)`, `Pollutant.pump(...)`, `IStorage.Content` capacity metrics, and `GasEntity` methods; when `strictDependencyCheck=false` fails, suction disables cleanly instead of throwing `LinkageError` mid-tick.
+
+### Fixed
+* **Chunk border force-loading**: horizontal destination lookups beside the pump now check `level.isLoaded(...)` before reading or placing blocks.
+* **Energy persistence & capacity shrink**: FE changes now mark chunks unsaved immediately without comparator spam (and flush on unload/removal), and shrinking `energyCapacity` clamps stored FE cleanly instead of granting phantom free operations.
+* **Event exploits & ordering**: canceling `PumpPollutantSuckedEvent.Pre` now stops the whole cloud transfer instead of retrying other sides or falling back to open air; `Pre.setAmount` is clamped to `0..carriedAmount`; destination/source states are re-validated after `Pre`; `Post` fires only after FE is deducted and world state updated.
+* **Waterlogged Filter Frames**: suction now checks `FilterFrame.isActive(level, pos)` instead of only `BlockTile.isActive()`, respecting AdPother's waterlogging rules.
+* **Advanced Chimneys stacking & updates**: `adchimneys:pipe` can now be placed on top of grated half-height Pump Pipes, links with branch pipes, and notifies pumps immediately on place/break.
+* **Pipe collapse & placement edge cases**: breaking a pipe bare-handed no longer destroys pipes above it; tower collapse respects player permissions, `BlockEvent.BreakEvent`, and stops before armed branch junctions; vertical branch risers now notify connected pumps; `CORE_SHAPES` hitbox now covers the junction hub; Ctrl+Pick Block no longer duplicates stored energy.
+* **Models & translations**: fixed half-pixel UV overshoots in `pipe_half.json`, added `minecraft:cutout` render type to grate/cap models, removed unused `grate` texture declarations, and updated English and Vietnamese translations with full 1:1 key parity.
+
 ## 1.1.2 (2026-12-05)
 
 ### Fixed

@@ -5,28 +5,27 @@
  */
 package thanhttn1.pollutantpump.reforged.integration.compat.jade;
 
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import snownee.jade.api.IWailaClientRegistration;
 import snownee.jade.api.IWailaCommonRegistration;
 import snownee.jade.api.IWailaPlugin;
 import snownee.jade.api.WailaPlugin;
-import thanhttn1.pollutantpump.reforged.core.block.PumpBlock;
-import thanhttn1.pollutantpump.reforged.core.blockentity.PumpBlockEntity;
+import thanhttn1.pollutantpump.reforged.core.block.PipeBlock;
 
-/**
- * Jade tooltip for the pump. Jade picks this class up on its own and nothing in core uses it, so the mod runs
- * without Jade. The energy bar comes from Jade's own Forge Energy support, this only adds the pump lines. Jade
- * Addons isn't needed.
- */
 @WailaPlugin
 public class JadeCompatPlugin implements IWailaPlugin {
 
     @Override
     public void register(IWailaCommonRegistration registration) {
-        registration.registerBlockDataProvider(PumpServerDataProvider.INSTANCE, PumpBlockEntity.class);
+        // register on BlockEntity/Block so third-party pumps exposing IPumpStatus work too
+        registration.registerBlockDataProvider(PumpServerDataProvider.INSTANCE, BlockEntity.class);
+        registration.registerBlockDataProvider(PipeServerDataProvider.INSTANCE, PipeBlock.class);
     }
 
     @Override
     public void registerClient(IWailaClientRegistration registration) {
-        registration.registerBlockComponent(PumpComponentProvider.INSTANCE, PumpBlock.class);
+        registration.registerBlockComponent(PumpComponentProvider.INSTANCE, Block.class);
+        registration.registerBlockComponent(PipeComponentProvider.INSTANCE, PipeBlock.class);
     }
 }

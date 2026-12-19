@@ -17,29 +17,27 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 
-/**
- * The chunks a scan box covers, looked up once per attempt instead of once per block. It can also tell from the
- * section palettes whether the box holds any pollution at all, so a pump over clean air skips the scan entirely.
- */
 final class ScanVolume {
 
     private final LevelChunk[] chunks;
     private final int minChunkX;
     private final int minChunkZ;
     private final int chunkCountX;
+    private final int chunkCountZ;
     private final int minY;
     private final int maxY;
 
-    private ScanVolume(LevelChunk[] chunks, int minChunkX, int minChunkZ, int chunkCountX, int minY, int maxY) {
+    private ScanVolume(LevelChunk[] chunks, int minChunkX, int minChunkZ, int chunkCountX, int chunkCountZ,
+                       int minY, int maxY) {
         this.chunks = chunks;
         this.minChunkX = minChunkX;
         this.minChunkZ = minChunkZ;
         this.chunkCountX = chunkCountX;
+        this.chunkCountZ = chunkCountZ;
         this.minY = minY;
         this.maxY = maxY;
     }
 
-    /** Unloaded chunks stay null, the scan never loads a chunk. */
     static ScanVolume resolve(ServerLevel level, BlockPos center, int horizontalRadius, int verticalRange) {
         int minChunkX = SectionPos.blockToSectionCoord(center.getX() - horizontalRadius);
         int maxChunkX = SectionPos.blockToSectionCoord(center.getX() + horizontalRadius);
@@ -58,29 +56,28 @@ final class ScanVolume {
 
         int minY = Math.max(center.getY() - verticalRange, level.getMinBuildHeight());
         int maxY = Math.min(center.getY() + verticalRange, level.getMaxBuildHeight() - 1);
-        return new ScanVolume(chunks, minChunkX, minChunkZ, chunkCountX, minY, maxY);
+        return new ScanVolume(chunks, minChunkX, minChunkZ, chunkCountX, chunkCountZ, minY, maxY);
     }
 
-    /** @return false only when it is certain that no block matching the test exists inside the box's sections */
-    boolean anySectionMayContain(Predicate<BlockState> test) {
+    boolean anySectionMayContain(Predicate<BlockState> stateFilter) {
         if (minY > maxY) {
             return false;
         }
         for (LevelChunk chunk : chunks) {
-            if (chunk != null && chunkMayContain(chunk, test)) {
+            if (chunk != null && chunkMayContain(chunk, stateFilter)) {
                 return true;
             }
         }
         return false;
     }
 
-    private boolean chunkMayContain(LevelChunk chunk, Predicate<BlockState> test) {
+    private boolean chunkMayContain(LevelChunk chunk, Predicate<BlockState> stateFilter) {
         LevelChunkSection[] sections = chunk.getSections();
-        int firstSection = chunk.getSectionIndex(minY);
-        int lastSection = chunk.getSectionIndex(maxY);
+        int firstSection = Math.max(0, chunk.getSectionIndex(minY));
+        int lastSection = Math.min(sections.length - 1, chunk.getSectionIndex(maxY));
         for (int index = firstSection; index <= lastSection; index++) {
             LevelChunkSection section = sections[index];
-            if (!section.hasOnlyAir() && section.maybeHas(test)) {
+            if (!section.hasOnlyAir() && section.maybeHas(stateFilter)) {
                 return true;
             }
         }
@@ -95,7 +92,6 @@ final class ScanVolume {
         return maxY;
     }
 
-    /** @return the block state, or null when the position is outside the box rows or in an unloaded chunk */
     @Nullable
     BlockState stateAt(BlockPos pos) {
         if (pos.getY() < minY || pos.getY() > maxY) {
@@ -103,6 +99,9 @@ final class ScanVolume {
         }
         int chunkIndexX = SectionPos.blockToSectionCoord(pos.getX()) - minChunkX;
         int chunkIndexZ = SectionPos.blockToSectionCoord(pos.getZ()) - minChunkZ;
+        if (chunkIndexX < 0 || chunkIndexX >= chunkCountX || chunkIndexZ < 0 || chunkIndexZ >= chunkCountZ) {
+            return null;
+        }
         LevelChunk chunk = chunks[chunkIndexX + chunkIndexZ * chunkCountX];
         return chunk == null ? null : chunk.getBlockState(pos);
     }

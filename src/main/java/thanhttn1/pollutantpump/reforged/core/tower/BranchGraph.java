@@ -4,6 +4,7 @@
  *
  * Derived from "Pollutant Pump" by bright_spark (https://github.com/thebrightspark/PollutantPump), GPLv3.
  * Added in 1.1.0 (2026-11-02): branch pipe network search.
+ * Modified: unloaded chunk boundary, multi-pump ownership, symmetric tower arms, truncation reporting (2026-12-19, 2.0.0).
  *
  * SPDX-License-Identifier: GPL-3.0-only
  */
@@ -11,38 +12,27 @@ package thanhttn1.pollutantpump.reforged.core.tower;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
-/**
- * Pure graph search over a pump's pipe network. It has no Minecraft dependency on purpose, so the same code can be
- * unit tested outside the game. {@link BranchNetwork} adapts it to a real level.
- *
- * <p>Graph rules: pipes stacked vertically are always connected. Two horizontal neighbours are connected when both are
- * pipes and at least one of them has its arm flag set towards the other. Direction indexes are 0 = north (-z),
- * 1 = east (+x), 2 = south (+z), 3 = west (-x).
- */
 public final class BranchGraph {
 
     public static final int[] DX = {0, 1, 0, -1};
     public static final int[] DZ = {-1, 0, 1, 0};
 
+    private static final int MAX_TRUNK_WALK = 1024;
+
     private BranchGraph() {
     }
 
-    /** What the search needs to know about the world. Implementations must not load chunks. */
     public interface Probe {
-        /** @return true when the block is any pipe of the pump pipe tag */
         boolean isPipe(int x, int y, int z);
 
-        /** @return true when the block is one of our pipes and has its arm flag set towards {@code dir} */
         boolean arm(int x, int y, int z, int dir);
 
-        /**
-         * @return bit {@code 1 << dir} set for every arm flag of the block at once; implementations should answer
-         *         with a single block lookup, because this runs for every tower pipe on each periodic rescan
-         */
         default int armMask(int x, int y, int z) {
             int mask = 0;
             for (int dir = 0; dir < 4; dir++) {
@@ -52,94 +42,187 @@ public final class BranchGraph {
             }
             return mask;
         }
+
+        default boolean isUnloaded(int x, int y, int z) {
+            return false;
+        }
+
+        default boolean isPump(int x, int y, int z) {
+            return false;
+        }
     }
 
-    /** A suction mouth of a branch. {@code pipeCount} is the number of branch pipes between the tower and it. */
     public record Head(int x, int y, int z, int pipeCount) {
+    }
+
+    public record BranchDiscovery(List<Head> heads, boolean truncated) {
+        public static final BranchDiscovery EMPTY = new BranchDiscovery(List.of(), false);
+    }
+
+    public record BranchInspection(boolean reached, boolean isHead, int pipeCount) {
+        public static final BranchInspection NONE = new BranchInspection(false, false, 0);
     }
 
     private static int opposite(int dir) {
         return (dir + 2) & 3;
     }
 
-    private static boolean horizontalEdge(Probe probe, int x, int y, int z, int dir) {
+    private static boolean horizontalEdge(Probe probe, int x, int y, int z, int dir, int selfArmMask) {
         int nx = x + DX[dir];
         int nz = z + DZ[dir];
-        return probe.isPipe(nx, y, nz) && (probe.arm(x, y, z, dir) || probe.arm(nx, y, nz, opposite(dir)));
+        if (!probe.isPipe(nx, y, nz)) {
+            return false;
+        }
+        return (selfArmMask & (1 << dir)) != 0 || probe.arm(nx, y, nz, opposite(dir));
     }
 
-    private static boolean isTower(int x, int y, int z, int baseX, int baseY, int baseZ, int topY) {
+    private static boolean touchesUnloadedBoundary(Probe probe, int x, int y, int z, int selfArmMask) {
+        for (int dir = 0; dir < 4; dir++) {
+            if ((selfArmMask & (1 << dir)) != 0 && probe.isUnloaded(x + DX[dir], y, z + DZ[dir])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isOwnTower(int x, int y, int z, int baseX, int baseY, int baseZ, int topY) {
         return x == baseX && z == baseZ && y > baseY && y <= topY;
+    }
+
+    private static boolean isForeignPumpTrunk(
+            Probe probe, int x, int y, int z,
+            int ownBaseX, int ownBaseY, int ownBaseZ,
+            Map<Long, Boolean> foreignCache) {
+        long posKey = key(x, y, z);
+        Boolean cached = foreignCache.get(posKey);
+        if (cached != null) {
+            return cached;
+        }
+        // walk straight down inside the same chunk to see if another pump owns this vertical stack
+        int cy = y - 1;
+        int steps = MAX_TRUNK_WALK;
+        while (steps-- > 0 && probe.isPipe(x, cy, z)) {
+            cy--;
+        }
+        boolean foreign = probe.isPump(x, cy, z) && (x != ownBaseX || cy != ownBaseY || z != ownBaseZ);
+        for (int fillY = cy + 1; fillY <= y; fillY++) {
+            foreignCache.put(key(x, fillY, z), foreign);
+        }
+        return foreign;
     }
 
     private static long key(int x, int y, int z) {
         return ((long) (x & 0x3FFFFFF) << 38) | ((long) (z & 0x3FFFFFF) << 12) | ((y + 2048) & 0xFFFL);
     }
 
-    private static int degree(Probe probe, int x, int y, int z) {
+    private static int degree(Probe probe, int x, int y, int z, int selfArmMask) {
         int degree = 0;
         if (probe.isPipe(x, y + 1, z)) {
             degree++;
         }
-        if (probe.isPipe(x, y - 1, z)) {
+        if (probe.isPipe(x, y - 1, z) || probe.isPump(x, y - 1, z)) {
             degree++;
         }
         for (int dir = 0; dir < 4; dir++) {
-            if (horizontalEdge(probe, x, y, z, dir)) {
+            if (horizontalEdge(probe, x, y, z, dir, selfArmMask)) {
                 degree++;
             }
         }
         return degree;
     }
 
-    /**
-     * Finds the open ends (leaves) of every branch that hangs off the tower standing above {@code (baseX, baseY,
-     * baseZ)} up to {@code topY}. Tower pipes themselves are never returned.
-     *
-     * @param maxBranchPipes upper bound of branch pipes visited, so a huge or looping network stays cheap
-     */
     public static List<Head> findHeads(Probe probe, int baseX, int baseY, int baseZ, int topY, int maxBranchPipes) {
-        List<Head> heads = new ArrayList<>(0);
+        return discoverHeads(probe, baseX, baseY, baseZ, topY, maxBranchPipes).heads();
+    }
+
+    public static BranchDiscovery discoverHeads(
+            Probe probe, int baseX, int baseY, int baseZ, int topY, int maxBranchPipes) {
         if (topY <= baseY || maxBranchPipes <= 0) {
-            return heads;
+            return BranchDiscovery.EMPTY;
         }
         ArrayDeque<int[]> queue = new ArrayDeque<>();
         Set<Long> visited = new HashSet<>();
-        for (int y = baseY + 1; y <= topY; y++) {
-            // Plain tower pipes (no arms) cost one lookup. A link is mirrored onto both pipes by the block's
-            // updateShape, so the tower pipe's own flag is enough to find every branch.
-            int mask = probe.armMask(baseX, y, baseZ);
-            if (mask == 0) {
-                continue;
-            }
-            for (int dir = 0; dir < 4; dir++) {
-                if ((mask & (1 << dir)) != 0 && horizontalEdge(probe, baseX, y, baseZ, dir)) {
-                    enqueue(queue, visited, baseX + DX[dir], y, baseZ + DZ[dir], 1);
-                }
-            }
-        }
+        Map<Long, Boolean> foreignCache = new HashMap<>();
+        seedFromTower(probe, baseX, baseY, baseZ, topY, queue, visited, foreignCache);
         if (queue.isEmpty()) {
-            return heads;
+            return BranchDiscovery.EMPTY;
         }
-        int budget = maxBranchPipes;
-        while (!queue.isEmpty() && budget-- > 0) {
+
+        List<Head> heads = new ArrayList<>();
+        int visitedCount = 0;
+        boolean truncated = false;
+        while (!queue.isEmpty()) {
+            if (visitedCount >= maxBranchPipes) {
+                truncated = true;
+                break;
+            }
             int[] node = queue.poll();
+            visitedCount++;
             int x = node[0];
             int y = node[1];
             int z = node[2];
             int depth = node[3];
-            if (degree(probe, x, y, z) <= 1) {
+            int selfArmMask = probe.armMask(x, y, z);
+            if (!touchesUnloadedBoundary(probe, x, y, z, selfArmMask) && degree(probe, x, y, z, selfArmMask) <= 1) {
                 heads.add(new Head(x, y, z, depth));
             }
-            expand(probe, queue, visited, x, y, z, depth, baseX, baseY, baseZ, topY);
+            expandOwned(probe, queue, visited, foreignCache, x, y, z, depth, selfArmMask, baseX, baseY, baseZ, topY);
         }
-        return heads;
+        return new BranchDiscovery(heads, truncated);
     }
 
-    /**
-     * Collects every pipe connected to {@code (startX, startY, startZ)}, tower pipes included, up to
-     * {@code maxNodes}. Used to find which pumps a changed branch belongs to.
-     */
+    public static BranchInspection inspectBranchPipe(
+            Probe probe, int baseX, int baseY, int baseZ, int topY, int maxBranchPipes,
+            int targetX, int targetY, int targetZ) {
+        if (topY <= baseY || maxBranchPipes <= 0) {
+            return BranchInspection.NONE;
+        }
+        ArrayDeque<int[]> queue = new ArrayDeque<>();
+        Set<Long> visited = new HashSet<>();
+        Map<Long, Boolean> foreignCache = new HashMap<>();
+        seedFromTower(probe, baseX, baseY, baseZ, topY, queue, visited, foreignCache);
+        if (queue.isEmpty()) {
+            return BranchInspection.NONE;
+        }
+
+        int visitedCount = 0;
+        while (!queue.isEmpty() && visitedCount < maxBranchPipes) {
+            int[] node = queue.poll();
+            visitedCount++;
+            int x = node[0];
+            int y = node[1];
+            int z = node[2];
+            int depth = node[3];
+            int selfArmMask = probe.armMask(x, y, z);
+            if (x == targetX && y == targetY && z == targetZ) {
+                boolean isHead = !touchesUnloadedBoundary(probe, x, y, z, selfArmMask)
+                        && degree(probe, x, y, z, selfArmMask) <= 1;
+                return new BranchInspection(true, isHead, depth);
+            }
+            expandOwned(probe, queue, visited, foreignCache, x, y, z, depth, selfArmMask, baseX, baseY, baseZ, topY);
+        }
+        return BranchInspection.NONE;
+    }
+
+    private static void seedFromTower(
+            Probe probe, int baseX, int baseY, int baseZ, int topY,
+            ArrayDeque<int[]> queue, Set<Long> visited, Map<Long, Boolean> foreignCache) {
+        for (int y = baseY + 1; y <= topY; y++) {
+            int selfArmMask = probe.armMask(baseX, y, baseZ);
+            for (int dir = 0; dir < 4; dir++) {
+                // check both outgoing and incoming arms so tag pipes like adchimneys:pipe can anchor branches
+                if (!horizontalEdge(probe, baseX, y, baseZ, dir, selfArmMask)) {
+                    continue;
+                }
+                int nx = baseX + DX[dir];
+                int nz = baseZ + DZ[dir];
+                if (!isForeignPumpTrunk(probe, nx, y, nz, baseX, baseY, baseZ, foreignCache)) {
+                    enqueue(queue, visited, nx, y, nz, 1);
+                }
+            }
+        }
+    }
+
     public static List<int[]> collect(Probe probe, int startX, int startY, int startZ, int maxNodes) {
         return collectFrom(probe, List.of(new int[] {startX, startY, startZ}), maxNodes);
     }
@@ -158,24 +241,50 @@ public final class BranchGraph {
         }
         while (!queue.isEmpty() && result.size() < maxNodes) {
             int[] node = queue.poll();
-            result.add(new int[] {node[0], node[1], node[2]});
-            expand(probe, queue, visited, node[0], node[1], node[2], node[3], 0, 0, 0, Integer.MIN_VALUE);
+            int x = node[0];
+            int y = node[1];
+            int z = node[2];
+            int depth = node[3];
+            result.add(new int[] {x, y, z});
+            int selfArmMask = probe.armMask(x, y, z);
+            if (probe.isPipe(x, y + 1, z)) {
+                enqueue(queue, visited, x, y + 1, z, depth + 1);
+            }
+            if (probe.isPipe(x, y - 1, z)) {
+                enqueue(queue, visited, x, y - 1, z, depth + 1);
+            }
+            for (int dir = 0; dir < 4; dir++) {
+                if (horizontalEdge(probe, x, y, z, dir, selfArmMask)) {
+                    enqueue(queue, visited, x + DX[dir], y, z + DZ[dir], depth + 1);
+                }
+            }
         }
         return result;
     }
 
-    private static void expand(Probe probe, ArrayDeque<int[]> queue, Set<Long> visited, int x, int y, int z,
-                               int depth, int baseX, int baseY, int baseZ, int topY) {
-        if (probe.isPipe(x, y + 1, z) && !isTower(x, y + 1, z, baseX, baseY, baseZ, topY)) {
+    private static void expandOwned(
+            Probe probe, ArrayDeque<int[]> queue, Set<Long> visited, Map<Long, Boolean> foreignCache,
+            int x, int y, int z, int depth, int selfArmMask,
+            int baseX, int baseY, int baseZ, int topY) {
+        if (probe.isPipe(x, y + 1, z)
+                && !isOwnTower(x, y + 1, z, baseX, baseY, baseZ, topY)
+                && !isForeignPumpTrunk(probe, x, y + 1, z, baseX, baseY, baseZ, foreignCache)) {
             enqueue(queue, visited, x, y + 1, z, depth + 1);
         }
-        if (probe.isPipe(x, y - 1, z) && !isTower(x, y - 1, z, baseX, baseY, baseZ, topY)) {
+        if (probe.isPipe(x, y - 1, z)
+                && !isOwnTower(x, y - 1, z, baseX, baseY, baseZ, topY)
+                && !isForeignPumpTrunk(probe, x, y - 1, z, baseX, baseY, baseZ, foreignCache)) {
             enqueue(queue, visited, x, y - 1, z, depth + 1);
         }
         for (int dir = 0; dir < 4; dir++) {
-            if (horizontalEdge(probe, x, y, z, dir)
-                    && !isTower(x + DX[dir], y, z + DZ[dir], baseX, baseY, baseZ, topY)) {
-                enqueue(queue, visited, x + DX[dir], y, z + DZ[dir], depth + 1);
+            if (!horizontalEdge(probe, x, y, z, dir, selfArmMask)) {
+                continue;
+            }
+            int nx = x + DX[dir];
+            int nz = z + DZ[dir];
+            if (!isOwnTower(nx, y, nz, baseX, baseY, baseZ, topY)
+                    && !isForeignPumpTrunk(probe, nx, y, nz, baseX, baseY, baseZ, foreignCache)) {
+                enqueue(queue, visited, nx, y, nz, depth + 1);
             }
         }
     }
@@ -186,13 +295,6 @@ public final class BranchGraph {
         }
     }
 
-    /**
-     * Energy cost of one suction at a branch head, in the same unit as {@code baseCost}.
-     *
-     * @param percent        cost of the nearest head as a percentage of {@code baseCost}
-     * @param percentPerPipe extra percentage for every further branch pipe
-     * @return the cost rounded up, never above {@code capacity} so a branch stays reachable
-     */
     public static int branchCost(int baseCost, int capacity, int percent, int percentPerPipe, int pipeCount) {
         if (baseCost <= 0) {
             return 0;

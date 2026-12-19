@@ -17,12 +17,9 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.state.BlockState;
 import thanhttn1.pollutantpump.reforged.api.tag.PumpTags;
+import thanhttn1.pollutantpump.reforged.core.block.PumpBlock;
 import thanhttn1.pollutantpump.reforged.core.blockentity.PumpBlockEntity;
 
-/**
- * Helpers for the stack of pipes on top of a pump. What counts as a pipe is the {@link PumpTags#PUMP_PIPES} tag, so
- * other mods can add their own.
- */
 public final class PipeTower {
 
     private PipeTower() {
@@ -32,13 +29,11 @@ public final class PipeTower {
         return state.is(PumpTags.PUMP_PIPES);
     }
 
-    /**
-     * Walks up from {@code basePos} while the blocks are pipes.
-     *
-     * @return the highest pipe of the tower, or null when the block directly above {@code basePos} is no pipe
-     */
     @Nullable
     public static BlockPos findTop(LevelReader level, BlockPos basePos) {
+        if (!level.hasChunkAt(basePos)) {
+            return null;
+        }
         BlockPos.MutableBlockPos cursor = basePos.mutable();
         int topY = Integer.MIN_VALUE;
         for (int y = basePos.getY() + 1; y < level.getMaxBuildHeight(); y++) {
@@ -51,16 +46,25 @@ public final class PipeTower {
         return topY == Integer.MIN_VALUE ? null : new BlockPos(basePos.getX(), topY, basePos.getZ());
     }
 
-    /**
-     * Lets the pump below a pipe (if there is one) know its tower changed so it rescans. Server side only.
-     */
-    public static void notifyPumpBelow(Level level, BlockPos pipePos) {
+    @Nullable
+    public static BlockPos findPumpBelow(LevelReader level, BlockPos pipePos) {
+        if (!level.hasChunkAt(pipePos)) {
+            return null;
+        }
         BlockPos.MutableBlockPos cursor = pipePos.mutable().move(Direction.DOWN);
         int remainingSteps = level.getHeight();
         while (remainingSteps-- > 0 && !level.isOutsideBuildHeight(cursor) && isPipe(level.getBlockState(cursor))) {
             cursor.move(Direction.DOWN);
         }
-        if (level.getBlockEntity(cursor) instanceof PumpBlockEntity pump) {
+        if (level.isOutsideBuildHeight(cursor)) {
+            return null;
+        }
+        return level.getBlockState(cursor).getBlock() instanceof PumpBlock ? cursor.immutable() : null;
+    }
+
+    public static void notifyPumpBelow(Level level, BlockPos pipePos) {
+        BlockPos pumpPos = findPumpBelow(level, pipePos);
+        if (pumpPos != null && level.getBlockEntity(pumpPos) instanceof PumpBlockEntity pump) {
             pump.markTowerDirty();
         }
     }

@@ -12,7 +12,8 @@ import net.neoforged.fml.ModList;
 public enum CompatModule {
     JADE("jade"),
     JEI("jei"),
-    ADVANCED_CHIMNEYS("adchimneys");
+    ADVANCED_CHIMNEYS("adchimneys"),
+    MEKANISM("mekanism");
 
     private final String modId;
 

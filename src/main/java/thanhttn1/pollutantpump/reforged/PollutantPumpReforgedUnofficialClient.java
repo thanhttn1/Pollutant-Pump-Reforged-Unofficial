@@ -8,16 +8,22 @@ package thanhttn1.pollutantpump.reforged;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.gui.ConfigurationScreen;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
+import net.neoforged.neoforge.common.NeoForge;
 import thanhttn1.pollutantpump.reforged.api.PollutantPumpApi;
+import thanhttn1.pollutantpump.reforged.core.network.ClientSyncedConfig;
 
-/** Client-only entry point: never loaded on a dedicated server, so client classes are safe here. */
 @Mod(value = PollutantPumpApi.MOD_ID, dist = Dist.CLIENT)
 public final class PollutantPumpReforgedUnofficialClient {
 
     public PollutantPumpReforgedUnofficialClient(ModContainer container) {
-        // Adds the "Config" button in the Mods screen, titles come from the lang files.
         container.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
+        NeoForge.EVENT_BUS.addListener(PollutantPumpReforgedUnofficialClient::onClientLoggingOut);
+    }
+
+    private static void onClientLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        ClientSyncedConfig.reset();
     }
 }

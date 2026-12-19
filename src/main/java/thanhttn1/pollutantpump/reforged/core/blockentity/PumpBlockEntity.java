@@ -5,11 +5,17 @@
  * Derived from "Pollutant Pump" by bright_spark (https://github.com/thebrightspark/PollutantPump), GPLv3.
  * Modified: ported from Kotlin/Forge 1.16.5 to Java 21/NeoForge 1.21.1 (2026-10-19).
  * Modified: suction rotates over the tower top and branch pipe ends (2026-11-02, 1.1.0).
+ * Modified: smart head scheduling, redstone/comparator, immediate chunk persistence, IPumpStatus v2 (2026-12-19, 2.0.0).
  *
  * SPDX-License-Identifier: GPL-3.0-only
  */
 package thanhttn1.pollutantpump.reforged.core.blockentity;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 import org.jetbrains.annotations.Nullable;
@@ -19,6 +25,7 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -35,60 +42,39 @@ import thanhttn1.pollutantpump.reforged.core.tower.BranchNetwork;
 import thanhttn1.pollutantpump.reforged.core.tower.HeadRotation;
 import thanhttn1.pollutantpump.reforged.core.tower.PipeTower;
 
-/**
- * Server-side brain of the pump: keeps the energy buffer, tracks the pipe tower and triggers one suction every
- * {@code workIntervalTicks} while it has power.
- */
 public class PumpBlockEntity extends BlockEntity implements IPumpStatus {
 
     private static final String ENERGY_TAG_KEY = "Energy";
-
-    /** Safety net: rescan the tower now and then in case a pipe changed without notifying us (e.g. /setblock). */
     private static final int TOWER_RECHECK_INTERVAL_TICKS = 100;
-
-    /**
-     * Minimum time the fan model keeps its on/off look. Every model switch sends a block update to nearby players
-     * and rebuilds a client chunk section, so a pump hovering around "just enough energy" must not flicker.
-     */
     private static final int POWERED_STATE_MIN_HOLD_TICKS = 20;
-
-    /**
-     * The fan keeps spinning this long after the last moment the pump had enough energy. A pump fed by a trickle goes
-     * "just enough, spend, not enough" every cycle; without this grace the model would flip twice per cycle.
-     */
     private static final int FAN_STOP_GRACE_TICKS = 100;
-
-    /** Caps how often the idle wait doubles: 2^6 times the base interval is far above any sensible ceiling. */
     private static final int MAX_IDLE_DOUBLINGS = 6;
 
-    /**
-     * Energy changes are written to the chunk at most this often. Calling setChanged() on every cable insertion
-     * would mark the chunk dirty and poke neighbouring comparators every single tick.
-     */
-    private static final int ENERGY_SAVE_INTERVAL_TICKS = 20;
-
     private final PumpEnergyStorage energyStorage = new PumpEnergyStorage(this::markEnergyDirty);
-
-    // Spreads periodic rescans of different pumps over different ticks instead of all on the same one.
     private final int towerRecheckOffsetTicks;
+    private final HeadRotation headRotation = new HeadRotation();
 
     @Nullable
     private BlockPos towerTop;
     private boolean towerDirty = true;
-    private boolean energyDirty;
+    private boolean energyUnsaved;
     private boolean workScheduled;
+    private boolean wasActive;
+    private boolean outputsBlocked;
+    private boolean branchNetworkTruncated;
     private int idleDoublings;
-    // Open ends of branch pipes, refreshed together with the tower. Empty for a plain tower.
+    private int maxBranchPipeCount;
+    private int lastComparatorLevel = -1;
     private BranchNetwork.Head[] branchHeads = BranchNetwork.NO_HEADS;
-    private final HeadRotation headRotation = new HeadRotation();
+    private List<BlockPos> branchHeadPositions = List.of();
     private long nextWorkGameTime;
     private long lastWorkingGameTime = Long.MIN_VALUE / 2;
     private long nextPoweredChangeGameTime;
-    private long nextEnergySaveGameTime;
 
     public PumpBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlockEntities.PUMP.get(), pos, state);
-        this.towerRecheckOffsetTicks = Math.floorMod(pos.hashCode(), TOWER_RECHECK_INTERVAL_TICKS);
+        // Mth.getSeed breaks BlockPos.hashCode clustering across regular factory grids
+        this.towerRecheckOffsetTicks = Math.floorMod(Mth.getSeed(pos), TOWER_RECHECK_INTERVAL_TICKS);
     }
 
     public static void serverTick(Level level, BlockPos pos, BlockState state, PumpBlockEntity pump) {
@@ -99,66 +85,100 @@ public class PumpBlockEntity extends BlockEntity implements IPumpStatus {
 
     private void tickServer(ServerLevel level) {
         long gameTime = level.getGameTime();
-        saveEnergyIfDue(gameTime);
         refreshTowerIfNeeded(level, gameTime);
 
         BlockPos top = towerTop;
-        boolean working = top != null && hasEnergyForOperation();
-        if (working) {
+        boolean redstonePaused = isRedstonePaused(level);
+        boolean active = !redstonePaused && top != null && hasEnergyForOperation();
+
+        if (active && !outputsBlocked) {
             lastWorkingGameTime = gameTime;
         }
-        boolean fanSpinning = top != null && (working || gameTime - lastWorkingGameTime < FAN_STOP_GRACE_TICKS);
+        boolean fanSpinning = !redstonePaused && top != null && !outputsBlocked
+                && (active || gameTime - lastWorkingGameTime < FAN_STOP_GRACE_TICKS);
         updatePoweredState(level, gameTime, fanSpinning);
-        if (!working) {
+
+        if (!active) {
+            wasActive = false;
             return;
         }
 
         if (!workScheduled) {
             scheduleFirstOperation(level, gameTime);
+        } else if (!wasActive && gameTime > nextWorkGameTime) {
+            // re-jitter after power/redstone outage so pumps don't phase-lock on the same tick
+            nextWorkGameTime = gameTime + level.getRandom().nextInt(Math.max(1, PumpConfig.WORK_INTERVAL_TICKS.getAsInt()));
+        } else {
+            long maxAllowed = gameTime + maxConfiguredDelay();
+            if (nextWorkGameTime > maxAllowed) {
+                nextWorkGameTime = maxAllowed;
+            }
         }
+        wasActive = true;
+
         if (gameTime >= nextWorkGameTime) {
             runOperation(level, gameTime, top);
         }
     }
 
-    /** Random first delay, so pumps that load together do not all scan on the same tick forever after. */
     private void scheduleFirstOperation(ServerLevel level, long gameTime) {
-        nextWorkGameTime = gameTime + level.getRandom().nextInt(PumpConfig.WORK_INTERVAL_TICKS.getAsInt());
+        nextWorkGameTime = gameTime + level.getRandom().nextInt(Math.max(1, PumpConfig.WORK_INTERVAL_TICKS.getAsInt()));
         workScheduled = true;
     }
 
     private void runOperation(ServerLevel level, long gameTime, BlockPos top) {
-        // Slot 0 is the tower top, slots 1.. are the open ends of branches (dearer, see branchEnergyPerOperation).
+        PollutantSuction.Destinations destinations = PollutantSuction.resolveDestinations(level, worldPosition);
+        if (destinations.availability() == PollutantSuction.DestinationAvailability.BLOCKED) {
+            outputsBlocked = true;
+            if (idleDoublings < MAX_IDLE_DOUBLINGS) {
+                idleDoublings++;
+            }
+            nextWorkGameTime = gameTime + nextOperationDelay();
+            return;
+        }
+        outputsBlocked = false;
+
         BranchNetwork.Head[] heads = branchHeads;
         int slots = heads.length + 1;
-        int slot = headRotation.pick(slots);
-        BlockPos center = top;
-        int cost = PumpConfig.effectiveEnergyPerOperation();
-        if (slot > 0) {
-            BranchNetwork.Head head = heads[slot - 1];
-            center = head.pos();
-            cost = PumpConfig.branchEnergyPerOperation(head.pipeCount());
-            if (energyStorage.getEnergyStored() < cost) {
-                nextWorkGameTime = gameTime + nextOperationDelay();
-                return;
-            }
-        }
-        // Energy is only spent when something was actually sucked, idle pumps do not drain power.
-        if (PollutantSuction.suckOnePollutant(level, worldPosition, center)) {
-            energyStorage.consume(cost);
+        int baseCost = PumpConfig.effectiveEnergyPerOperation();
+        int capacity = energyStorage.getMaxEnergyStored();
+        int antiStarvation = PumpConfig.BRANCH_ANTI_STARVATION_LIMIT.getAsInt();
+
+        HeadRotation.Outcome outcome = headRotation.runAttempt(
+                slots,
+                energyStorage.getEnergyStored(),
+                capacity,
+                antiStarvation,
+                slot -> slot == 0 ? baseCost : PumpConfig.branchEnergyPerOperation(heads[slot - 1].pipeCount()),
+                (slot, cost) -> {
+                    boolean branch = slot > 0;
+                    BlockPos headPos = branch ? heads[slot - 1].pos() : top;
+                    return PollutantSuction.suckOnePollutant(
+                            level, worldPosition, headPos, branch, destinations,
+                            () -> energyStorage.consume(cost));
+                });
+
+        if (outcome == HeadRotation.Outcome.SUCCEEDED) {
             idleDoublings = 0;
-            headRotation.onSuccess();
-        } else if (headRotation.onFailure(slots) && idleDoublings < MAX_IDLE_DOUBLINGS) {
+        } else if (outcome == HeadRotation.Outcome.ALL_EMPTY && idleDoublings < MAX_IDLE_DOUBLINGS) {
             idleDoublings++;
         }
-        nextWorkGameTime = gameTime + nextOperationDelay();
+
+        int delay = outcome == HeadRotation.Outcome.RESERVED_FOR_BRANCH
+                ? PumpConfig.WORK_INTERVAL_TICKS.getAsInt()
+                : nextOperationDelay();
+        nextWorkGameTime = gameTime + delay;
     }
 
-    /** Base interval doubled once per failed attempt in a row, never above the configured idle ceiling. */
     private int nextOperationDelay() {
         int baseInterval = PumpConfig.WORK_INTERVAL_TICKS.getAsInt();
-        int ceiling = Math.max(baseInterval, PumpConfig.MAX_IDLE_INTERVAL_TICKS.getAsInt());
+        int ceiling = maxConfiguredDelay();
         return (int) Math.min((long) baseInterval << idleDoublings, ceiling);
+    }
+
+    private int maxConfiguredDelay() {
+        int baseInterval = PumpConfig.WORK_INTERVAL_TICKS.getAsInt();
+        return Math.max(baseInterval, PumpConfig.MAX_IDLE_INTERVAL_TICKS.getAsInt());
     }
 
     private void refreshTowerIfNeeded(ServerLevel level, long gameTime) {
@@ -166,74 +186,157 @@ public class PumpBlockEntity extends BlockEntity implements IPumpStatus {
         if (!towerDirty && !periodicRecheck) {
             return;
         }
-        towerTop = PipeTower.findTop(level, worldPosition);
-        branchHeads = towerTop == null ? BranchNetwork.NO_HEADS : BranchNetwork.findHeads(level, worldPosition, towerTop);
-        towerDirty = false;
+        BlockPos oldTop = this.towerTop;
+        BranchNetwork.Head[] oldHeads = this.branchHeads;
+        boolean oldTruncated = this.branchNetworkTruncated;
+
+        BlockPos newTop = PipeTower.findTop(level, worldPosition);
+        BranchNetwork.Discovery discovery = newTop == null
+                ? BranchNetwork.Discovery.EMPTY
+                : BranchNetwork.discoverHeads(level, worldPosition, newTop);
+
+        this.towerTop = newTop;
+        this.branchHeads = discovery.heads();
+        this.branchNetworkTruncated = discovery.truncated();
+        this.branchHeadPositions = buildBranchHeadPositions(this.branchHeads);
+        this.maxBranchPipeCount = computeMaxBranchPipeCount(this.branchHeads);
+        this.towerDirty = false;
+
+        if (!Objects.equals(oldTop, newTop)
+                || !Arrays.equals(oldHeads, this.branchHeads)
+                || oldTruncated != this.branchNetworkTruncated) {
+            this.idleDoublings = 0;
+            this.headRotation.reset();
+            this.workScheduled = false;
+        }
     }
 
-    /**
-     * Only affects the model. Actual pump work above uses the live {@code working} value, never this block state.
-     * Flag 2 (clients only) is deliberate: flag 3 would additionally fire neighbour updates for a purely visual change.
-     */
-    private void updatePoweredState(ServerLevel level, long gameTime, boolean working) {
+    private static List<BlockPos> buildBranchHeadPositions(BranchNetwork.Head[] heads) {
+        if (heads.length == 0) {
+            return List.of();
+        }
+        List<BlockPos> positions = new ArrayList<>(heads.length);
+        for (BranchNetwork.Head head : heads) {
+            positions.add(head.pos());
+        }
+        return Collections.unmodifiableList(positions);
+    }
+
+    private static int computeMaxBranchPipeCount(BranchNetwork.Head[] heads) {
+        int max = 0;
+        for (BranchNetwork.Head head : heads) {
+            if (head.pipeCount() > max) {
+                max = head.pipeCount();
+            }
+        }
+        return max;
+    }
+
+    private boolean isRedstonePaused(Level level) {
+        return PumpConfig.REDSTONE_CONTROL_ENABLED.getAsBoolean() && level.hasNeighborSignal(worldPosition);
+    }
+
+    private void updatePoweredState(ServerLevel level, long gameTime, boolean fanSpinning) {
         BlockState state = getBlockState();
-        if (state.getValue(PumpBlock.POWERED) == working || gameTime < nextPoweredChangeGameTime) {
+        if (state.getValue(PumpBlock.POWERED) == fanSpinning || gameTime < nextPoweredChangeGameTime) {
             return;
         }
         nextPoweredChangeGameTime = gameTime + POWERED_STATE_MIN_HOLD_TICKS;
-        level.setBlock(worldPosition, state.setValue(PumpBlock.POWERED, working), Block.UPDATE_CLIENTS);
+        // flag 2 so purely visual fan flips don't wake neighbors
+        level.setBlock(worldPosition, state.setValue(PumpBlock.POWERED, fanSpinning), Block.UPDATE_CLIENTS);
     }
 
     private void markEnergyDirty() {
-        this.energyDirty = true;
-    }
-
-    private void saveEnergyIfDue(long gameTime) {
-        if (!energyDirty || gameTime < nextEnergySaveGameTime) {
+        if (level == null || level.isClientSide) {
             return;
         }
-        energyDirty = false;
-        nextEnergySaveGameTime = gameTime + ENERGY_SAVE_INTERVAL_TICKS;
-        setChanged();
+        energyUnsaved = true;
+        // O(1) chunk unsaved mark without comparator spam
+        level.blockEntityChanged(worldPosition);
+        updateComparatorIfChanged();
+    }
+
+    private void updateComparatorIfChanged() {
+        if (level == null || level.isClientSide) {
+            return;
+        }
+        int signal = getComparatorOutput();
+        if (signal != lastComparatorLevel) {
+            lastComparatorLevel = signal;
+            level.updateNeighbourForOutputSignal(worldPosition, getBlockState().getBlock());
+        }
+    }
+
+    public int getComparatorOutput() {
+        int capacity = energyStorage.getMaxEnergyStored();
+        int stored = energyStorage.getEnergyStored();
+        if (capacity <= 0 || stored <= 0) {
+            return 0;
+        }
+        return Math.clamp(1 + (int) ((long) stored * 14L / capacity), 1, 15);
     }
 
     private boolean hasEnergyForOperation() {
-        return energyStorage.getEnergyStored() >= PumpConfig.effectiveEnergyPerOperation();
+        return energyStorage.canConsume(PumpConfig.effectiveEnergyPerOperation());
     }
 
-    /** Called by pipes when the tower on top of this pump was extended or broken. */
     public void markTowerDirty() {
         this.towerDirty = true;
-        // A changed tower looks at a new area, so do not keep waiting out a long idle delay. Clearing the doubling
-        // counter alone is not enough because the next attempt is already scheduled: reschedule it too.
         this.idleDoublings = 0;
         this.headRotation.reset();
         this.workScheduled = false;
+    }
+
+    public void onNeighborChanged() {
+        if (outputsBlocked) {
+            outputsBlocked = false;
+            idleDoublings = 0;
+            workScheduled = false;
+        }
     }
 
     public IEnergyStorage getEnergyStorage() {
         return energyStorage;
     }
 
-    // ---- persistence: block entity data stays in a CompoundTag, item data uses data components ----
+    @Override
+    public void onChunkUnloaded() {
+        flushUnsavedEnergy();
+        super.onChunkUnloaded();
+    }
+
+    @Override
+    public void setRemoved() {
+        flushUnsavedEnergy();
+        super.setRemoved();
+    }
+
+    private void flushUnsavedEnergy() {
+        if (energyUnsaved && level != null && !level.isClientSide && level.hasChunkAt(worldPosition)) {
+            level.blockEntityChanged(worldPosition);
+            energyUnsaved = false;
+        }
+    }
 
     @Override
     protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.saveAdditional(tag, registries);
         tag.putInt(ENERGY_TAG_KEY, energyStorage.getEnergyStored());
+        energyUnsaved = false;
     }
 
     @Override
     protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
         energyStorage.setStored(tag.getInt(ENERGY_TAG_KEY));
+        energyUnsaved = false;
     }
 
     @Override
     protected void collectImplicitComponents(DataComponentMap.Builder components) {
         super.collectImplicitComponents(components);
         int storedEnergy = energyStorage.getEnergyStored();
-        if (PumpConfig.KEEP_ENERGY_WHEN_BROKEN.getAsBoolean() && storedEnergy > 0) {
+        if (PumpConfig.SPEC.isLoaded() && PumpConfig.KEEP_ENERGY_WHEN_BROKEN.getAsBoolean() && storedEnergy > 0) {
             components.set(ModDataComponents.STORED_ENERGY.get(), storedEnergy);
         }
     }
@@ -247,21 +350,43 @@ public class PumpBlockEntity extends BlockEntity implements IPumpStatus {
         }
     }
 
-    // ---- IPumpStatus ----
+    @Override
+    public void removeComponentsFromTag(CompoundTag tag) {
+        super.removeComponentsFromTag(tag);
+        if (PumpConfig.SPEC.isLoaded() && PumpConfig.KEEP_ENERGY_WHEN_BROKEN.getAsBoolean()) {
+            tag.remove(ENERGY_TAG_KEY);
+        }
+    }
 
     @Override
-    public boolean isTowerConnected() {
-        return towerTop != null;
+    public OperationState getOperationState() {
+        if (level instanceof ServerLevel serverLevel) {
+            if (isRedstonePaused(serverLevel)) {
+                return OperationState.PAUSED_REDSTONE;
+            }
+            if (towerTop == null) {
+                return OperationState.NO_TOWER;
+            }
+            if (!hasEnergyForOperation()) {
+                return OperationState.IDLE_NO_POWER;
+            }
+            boolean blocked = PollutantSuction.checkDestinations(serverLevel, worldPosition)
+                    == PollutantSuction.DestinationAvailability.BLOCKED;
+            outputsBlocked = blocked;
+            return blocked ? OperationState.OUTPUT_BLOCKED : OperationState.WORKING;
+        }
+        if (towerTop == null) {
+            return OperationState.NO_TOWER;
+        }
+        if (!hasEnergyForOperation()) {
+            return OperationState.IDLE_NO_POWER;
+        }
+        return outputsBlocked ? OperationState.OUTPUT_BLOCKED : OperationState.WORKING;
     }
 
     @Override
     public Optional<BlockPos> getTowerTop() {
         return Optional.ofNullable(towerTop);
-    }
-
-    @Override
-    public boolean isWorking() {
-        return towerTop != null && hasEnergyForOperation();
     }
 
     @Override
@@ -280,12 +405,32 @@ public class PumpBlockEntity extends BlockEntity implements IPumpStatus {
     }
 
     @Override
-    public int getHorizontalRange() {
+    public int getHorizontalRadius() {
         return PumpConfig.PUMP_RADIUS.getAsInt();
     }
 
     @Override
     public int getVerticalRange() {
         return PumpConfig.PUMP_HEIGHT_RANGE.getAsInt();
+    }
+
+    @Override
+    public int getBranchHeadCount() {
+        return branchHeads.length;
+    }
+
+    @Override
+    public List<BlockPos> getBranchHeads() {
+        return branchHeadPositions;
+    }
+
+    @Override
+    public int getMaxBranchEnergyCost() {
+        return maxBranchPipeCount > 0 ? PumpConfig.branchEnergyPerOperation(maxBranchPipeCount) : 0;
+    }
+
+    @Override
+    public boolean isBranchNetworkTruncated() {
+        return branchNetworkTruncated;
     }
 }

@@ -17,7 +17,6 @@ import net.minecraft.world.level.block.Block;
 import thanhttn1.pollutantpump.reforged.api.PollutantPumpApi;
 import thanhttn1.pollutantpump.reforged.core.registry.ModDataComponents;
 
-/** Pump item that shows the energy remembered in its {@code stored_energy} data component. */
 public class PumpBlockItem extends BlockItem {
 
     public PumpBlockItem(Block block, Item.Properties properties) {
@@ -28,7 +27,7 @@ public class PumpBlockItem extends BlockItem {
     public void appendHoverText(ItemStack stack, Item.TooltipContext context, List<Component> tooltip, TooltipFlag flag) {
         super.appendHoverText(stack, context, tooltip, flag);
         Integer storedEnergy = stack.get(ModDataComponents.STORED_ENERGY.get());
-        if (storedEnergy == null) {
+        if (storedEnergy == null || storedEnergy <= 0) {
             return;
         }
         tooltip.add(Component.translatable("tooltip." + PollutantPumpApi.MOD_ID + ".stored_energy", storedEnergy)

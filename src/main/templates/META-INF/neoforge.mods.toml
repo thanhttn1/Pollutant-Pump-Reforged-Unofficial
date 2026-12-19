@@ -18,7 +18,7 @@ Not affiliated with or endorsed by bright_spark or the authors of Pollution of t
 [[dependencies.${mod_id}]]
     modId="neoforge"
     type="required"
-    versionRange="[${neo_version},)"
+    versionRange="${neo_version_range}"
     ordering="NONE"
     side="BOTH"
 
@@ -29,7 +29,6 @@ Not affiliated with or endorsed by bright_spark or the authors of Pollution of t
     ordering="NONE"
     side="BOTH"
 
-# Pollution of the Realms provides the pollutant blocks and the Filter Frame the pump feeds.
 [[dependencies.${mod_id}]]
     modId="adpother"
     type="required"
@@ -37,7 +36,6 @@ Not affiliated with or endorsed by bright_spark or the authors of Pollution of t
     ordering="AFTER"
     side="BOTH"
 
-# Required by Pollution of the Realms itself.
 [[dependencies.${mod_id}]]
     modId="forgeendertech"
     type="required"
@@ -45,7 +43,6 @@ Not affiliated with or endorsed by bright_spark or the authors of Pollution of t
     ordering="AFTER"
     side="BOTH"
 
-# Optional compat modules (see integration/compat in the source code).
 [[dependencies.${mod_id}]]
     modId="jade"
     type="optional"
@@ -65,4 +62,11 @@ Not affiliated with or endorsed by bright_spark or the authors of Pollution of t
     type="optional"
     versionRange="[0,)"
     ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="mekanism"
+    type="optional"
+    versionRange="${mekanism_version_range}"
+    ordering="NONE"
     side="BOTH"

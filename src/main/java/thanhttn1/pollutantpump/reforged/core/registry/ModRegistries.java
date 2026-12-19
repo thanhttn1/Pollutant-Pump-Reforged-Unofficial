@@ -7,7 +7,6 @@ package thanhttn1.pollutantpump.reforged.core.registry;
 
 import net.neoforged.bus.api.IEventBus;
 
-/** Single place that binds every DeferredRegister to the MOD event bus, so the main class stays tiny. */
 public final class ModRegistries {
 
     private ModRegistries() {

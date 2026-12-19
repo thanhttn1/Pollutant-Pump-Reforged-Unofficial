@@ -5,6 +5,7 @@
  * Derived from "Pollutant Pump" by bright_spark (https://github.com/thebrightspark/PollutantPump), GPLv3.
  * Modified: ported from Kotlin/Forge 1.16.5 to Java 21/NeoForge 1.21.1 (2026-10-19).
  * Modified: stored energy is clamped to a lowered capacity (2026-11-02, 1.1.0).
+ * Modified: raw buffer clamped on config shrink and guarded before config load (2026-12-19, 2.0.0).
  *
  * SPDX-License-Identifier: GPL-3.0-only
  */
@@ -13,28 +14,37 @@ package thanhttn1.pollutantpump.reforged.core.energy;
 import net.neoforged.neoforge.energy.IEnergyStorage;
 import thanhttn1.pollutantpump.reforged.core.config.PumpConfig;
 
-/**
- * Energy buffer of a pump. Capacity is read from the config every time so a reload takes effect at once. Cables can
- * only put energy in, the pump spends its own through {@link #consume(int)}.
- */
 public final class PumpEnergyStorage implements IEnergyStorage {
 
     private final Runnable changeListener;
     private int storedEnergy;
 
-    /** @param changeListener called after the stored amount changed, typically {@code BlockEntity::setChanged} */
     public PumpEnergyStorage(Runnable changeListener) {
         this.changeListener = changeListener;
     }
 
+    private int clampStored() {
+        int capacity = getMaxEnergyStored();
+        // clamp raw field on config shrink so excess FE never acts as a ghost battery
+        if (storedEnergy > capacity) {
+            storedEnergy = capacity;
+        }
+        return storedEnergy;
+    }
+
     @Override
     public int receiveEnergy(int toReceive, boolean simulate) {
-        int accepted = Math.min(Math.max(toReceive, 0), getMaxEnergyStored() - storedEnergy);
+        if (toReceive <= 0) {
+            return 0;
+        }
+        int capacity = getMaxEnergyStored();
+        int current = clampStored();
+        int accepted = Math.min(toReceive, capacity - current);
         if (accepted <= 0) {
             return 0;
         }
         if (!simulate) {
-            storedEnergy += accepted;
+            storedEnergy = current + accepted;
             changeListener.run();
         }
         return accepted;
@@ -47,12 +57,14 @@ public final class PumpEnergyStorage implements IEnergyStorage {
 
     @Override
     public int getEnergyStored() {
-        return Math.min(storedEnergy, getMaxEnergyStored());
+        return clampStored();
     }
 
     @Override
     public int getMaxEnergyStored() {
-        return PumpConfig.ENERGY_CAPACITY.getAsInt();
+        return PumpConfig.SPEC.isLoaded()
+                ? PumpConfig.ENERGY_CAPACITY.getAsInt()
+                : PumpConfig.ENERGY_CAPACITY.getDefault();
     }
 
     @Override
@@ -65,20 +77,31 @@ public final class PumpEnergyStorage implements IEnergyStorage {
         return true;
     }
 
-    /** @return true when at least {@code amount} was available and has been spent */
+    public boolean canConsume(int amount) {
+        if (amount <= 0) {
+            return true;
+        }
+        return clampStored() >= amount;
+    }
+
     public boolean consume(int amount) {
-        if (amount > storedEnergy) {
+        if (amount <= 0) {
+            return true;
+        }
+        int available = clampStored();
+        if (amount > available) {
             return false;
         }
-        if (amount > 0) {
-            storedEnergy -= amount;
-            changeListener.run();
-        }
+        storedEnergy = available - amount;
+        changeListener.run();
         return true;
     }
 
-    /** Overwrites the stored energy (loading, item components). Clamped to the capacity, does not notify. */
     public void setStored(int energy) {
-        this.storedEnergy = Math.min(Math.max(energy, 0), getMaxEnergyStored());
+        int clamped = Math.max(energy, 0);
+        // keep full value if NBT loads before config spec is ready; clampStored() enforces capacity afterward
+        this.storedEnergy = PumpConfig.SPEC.isLoaded()
+                ? Math.min(clamped, PumpConfig.ENERGY_CAPACITY.getAsInt())
+                : clamped;
     }
 }
